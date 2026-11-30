@@ -321,7 +321,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
     )}
     {tab === "flashcards" && <Flashcards kit={kit} onUpdate={onUpdate} />}
     {tab === "smart" && <SmartPractice kit={kit} onUpdate={onUpdate} isOnline={isOnline} />}
-    {tab === "test" && <TestView kit={kit} isOnline={isOnline} />}
+    {tab === "test" && <TestView kit={kit} onUpdate={onUpdate} isOnline={isOnline} />}
   </div></AppShell>;
 }
 
@@ -659,6 +659,7 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
   const [activityError, setActivityError] = useState("");
+  const [questionError, setQuestionError] = useState("");
   const activity = kit.studyActivity || [];
   const sessionActivity = activity.filter((item) => item.sessionId === sessionId);
   const correctCount = sessionActivity.filter((item) => item.correct).length;
@@ -668,15 +669,17 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
     if (!isOnline) return;
     setLoading(true);
     setActivityError("");
+    setQuestionError("");
     try {
       const result = await requestQuestions({ kit, guide: kit.guide, type: "MCQ", difficulty: kit.difficulty, count: 20 });
+      if (!Array.isArray(result.questions) || !result.questions.length) throw new Error("No study questions were generated. Please try again.");
       setQuestions(result.questions || []);
       setQuestionIndex(0);
       setAnswer(null);
       setSessionId(crypto.randomUUID());
     } catch (error) {
       console.error("Smart study generation failed:", error);
-      window.alert("AI generation failed");
+      setQuestionError(error.message || "Question generation failed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -684,7 +687,7 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   if (!kit.guide) return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">SMART STUDY</p><h2>Generate your study guide first</h2><p>Smart Study creates questions from the summary that is generated from your uploaded notes.</p><StudyActivitySummary activity={activity} /></section>;
   if (!questions.length) return <section className="tab-panel practice">
     <StudyActivitySummary activity={activity} />
-    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p><button className="primary-button" disabled={!isOnline} onClick={loadQuestions}>{isOnline ? "Start smart study" : "Connect to generate questions"}</button>{!isOnline && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
+    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p>{questionError && <p className="question-generation-error" role="alert">{questionError}</p>}<button className="primary-button" disabled={!isOnline} onClick={loadQuestions}>{isOnline ? questionError ? "Try again" : "Start smart study" : "Connect to generate questions"}</button>{!isOnline && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
   </section>;
   const question = questions[questionIndex % questions.length];
   const chooseAnswer = async (index) => {
@@ -816,7 +819,7 @@ function StudyActivitySummary({ activity }) {
   );
 }
 
-function TestView({ kit, isOnline }) {
+function TestView({ kit, onUpdate, isOnline }) {
   const [started, setStarted] = useState(false);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [selected, setSelected] = useState(null);
@@ -824,43 +827,136 @@ function TestView({ kit, isOnline }) {
   const [config, setConfig] = useState({ type: "MCQ", difficulty: "Intermediate", questions: 10, timer: 20 });
   const [testQuestions, setTestQuestions] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [savingResult, setSavingResult] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [reviewAttempt, setReviewAttempt] = useState(null);
   const options = testQuestions[questionIndex]?.options || [];
+  const history = kit.testHistory || [];
   const beginTest = async () => {
     if (!isOnline) return;
     setLoading(true);
     try {
       const result = await requestQuestions({ kit, guide: kit.guide, type: config.type, difficulty: config.difficulty, count: Number(config.questions) });
-      setTestQuestions(result.questions || []);
+      if (!Array.isArray(result.questions) || !result.questions.length) throw new Error("No test questions were generated.");
+      setTestQuestions(result.questions);
       setStarted(true);
       setQuestionIndex(0);
       setSelected(null);
-      setAnswers([]);
+      setAnswers(Array(result.questions.length).fill(null));
+      setReviewAttempt(null);
+      setSaveError("");
     } catch (error) {
       console.error("Practice test generation failed:", error);
-      window.alert("AI generation failed");
+      window.alert(error.message || "AI generation failed");
     } finally {
       setLoading(false);
     }
   };
-  const next = () => {
-    setAnswers((current) => [...current, selected]);
+  const next = (answer = selected) => {
+    setAnswers((current) => current.map((item, index) => index === questionIndex ? answer : item));
     setSelected(null);
     setQuestionIndex((index) => index + 1);
   };
-  if (started && questionIndex >= Number(config.questions)) return <section className="tab-panel test-started"><div className="test-result"><p className="eyebrow">TEST COMPLETE</p><h2>Good work!</h2><p>You completed {config.questions} questions.</p><button className="primary-button" onClick={() => { setStarted(false); setQuestionIndex(0); setAnswers([]); }}>Create another test</button></div></section>;
+  const submitTest = async () => {
+    const finalAnswers = answers.map((answer, index) => index === questionIndex ? selected : answer);
+    const score = config.type === "MCQ"
+      ? testQuestions.reduce((correct, question, index) => correct + (finalAnswers[index] === question.answer ? 1 : 0), 0)
+      : null;
+    const attempt = {
+      id: crypto.randomUUID(),
+      type: config.type,
+      questions: testQuestions,
+      answers: finalAnswers,
+      score,
+      completedAt: new Date().toISOString(),
+    };
+    setSavingResult(true);
+    setSaveError("");
+    try {
+      await onUpdate({ ...kit, testHistory: [attempt, ...history].slice(0, 20) });
+      setAnswers(finalAnswers);
+      setStarted(false);
+      setConfirmSubmit(false);
+      setReviewAttempt(attempt);
+    } catch (error) {
+      console.error("Test result could not be saved:", error);
+      setSaveError("Your test result could not be saved. Please try submitting again.");
+    } finally {
+      setSavingResult(false);
+    }
+  };
   if (!kit.guide) return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">TEST</p><h2>Generate your study guide first</h2><p>Tests are created from the summary of your uploaded class notes.</p></section>;
+  if (reviewAttempt) return <section className="tab-panel test-started">
+    <TestReview attempt={reviewAttempt} onBack={() => setReviewAttempt(null)} onCreateAnother={() => setReviewAttempt(null)} />
+  </section>;
+  if (started && questionIndex >= testQuestions.length) return null;
   return started ? <section className="tab-panel test-started">
-    <div className="test-run-header"><h2>{kit.title} · {config.type} test</h2><span>{config.timer}:00</span></div>
-    <div className="test-progress"><i style={{ width: `${((questionIndex + 1) / Number(config.questions)) * 100}%` }} /></div>
+    <div className="test-run-header"><h2>{kit.title} · {config.type} test</h2><span>{questionIndex + 1} of {testQuestions.length}</span></div>
+    <div className="test-progress"><i style={{ width: `${((questionIndex + 1) / testQuestions.length) * 100}%` }} /></div>
     <div className="test-question">
-      <span>QUESTION {questionIndex + 1} OF {config.questions}</span>
-      <h3>{testQuestions[questionIndex]?.prompt || "Which answer demonstrates the strongest understanding of the main concept?"}</h3>
+      <span>QUESTION {questionIndex + 1} OF {testQuestions.length}</span>
+      <h3>{testQuestions[questionIndex]?.prompt}</h3>
       {config.type === "MCQ" ? <div className="test-answer-options">{options.map((answer, index) => {
-        const correctAnswer = testQuestions[questionIndex]?.answer ?? 0;
-        const state = selected === null ? "" : index === correctAnswer ? "correct" : selected === index ? "wrong" : "";
-        return <button type="button" key={answer} className={state} onClick={() => selected === null && setSelected(index)}><i>{String.fromCharCode(65 + index)}</i>{answer}</button>;
+        return <button type="button" key={answer} className={selected === index ? "selected" : ""} aria-pressed={selected === index} onClick={() => setSelected(index)}><i>{String.fromCharCode(65 + index)}</i>{answer}</button>;
       })}</div> : <textarea placeholder="Write your answer..." value={typeof selected === "string" ? selected : ""} onChange={(event) => setSelected(event.target.value)} />}
-      <div className="test-actions"><button className="skip-button" onClick={next}>Skip question</button><button className="primary-button" disabled={selected === null || selected === ""} onClick={next}>{questionIndex + 1 === Number(config.questions) ? "Finish test" : "Next question"} →</button></div>
+      <div className="test-actions">
+        {questionIndex + 1 < testQuestions.length
+          ? <><button className="skip-button" onClick={() => next(null)}>Skip question</button><button className="primary-button" disabled={selected === null || selected === ""} onClick={() => next()}>Next question <span aria-hidden="true">→</span></button></>
+          : <button className="primary-button" onClick={() => { setAnswers((current) => current.map((answer, index) => index === questionIndex ? selected : answer)); setConfirmSubmit(true); }}>Submit test</button>}
+      </div>
     </div>
-  </section> : loading ? <LoadingState label="Generating your test" /> : <section className="tab-panel test-create"><p className="eyebrow">ASSESS YOUR PROGRESS</p><h2>Create a test</h2><div className="test-types">{["MCQ", "Theory"].map((type) => <button key={type} className={config.type === type ? "selected" : ""} onClick={() => setConfig({ ...config, type })}>{type}</button>)}</div><div className="test-config"><label>Difficulty<select value={config.difficulty} onChange={(event) => setConfig({ ...config, difficulty: event.target.value })}><option>Beginner</option><option>Intermediate</option><option>Advanced</option><option>Expert</option></select></label><label>Questions<select value={config.questions} onChange={(event) => setConfig({ ...config, questions: event.target.value })}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label><label>Timer (minutes)<select value={config.timer} onChange={(event) => setConfig({ ...config, timer: event.target.value })}><option>10</option><option>20</option><option>30</option></select></label></div><button className="primary-button wide" disabled={!isOnline} onClick={beginTest}>{isOnline ? "Start test" : "Connect to generate test"}</button>{!isOnline && <p className="offline-feature-note">Test generation needs an internet connection.</p>}</section>;
+    {confirmSubmit && <div className="test-confirm-backdrop"><div className="test-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="test-confirm-title"><p className="eyebrow">READY TO FINISH?</p><h2 id="test-confirm-title">Submit your test?</h2><p>You answered {answers.filter((answer) => answer !== null && answer !== "").length} of {testQuestions.length} questions. You can’t change your answers after submitting.</p>{saveError && <p className="test-save-error" role="alert">{saveError}</p>}<div><button className="secondary-button" disabled={savingResult} onClick={() => { setConfirmSubmit(false); setSaveError(""); }}>Keep working</button><button className="primary-button" disabled={savingResult} onClick={submitTest}>{savingResult ? "Saving..." : "Confirm submission"}</button></div></div></div>}
+  </section> : loading ? <LoadingState label="Generating your test" /> : <section className="tab-panel test-create">
+    <p className="eyebrow">ASSESS YOUR PROGRESS</p><h2>Create a test</h2>
+    <div className="test-types">{["MCQ", "Theory"].map((type) => <button key={type} className={config.type === type ? "selected" : ""} onClick={() => setConfig({ ...config, type })}>{type}</button>)}</div>
+    <div className="test-config"><label>Difficulty<select value={config.difficulty} onChange={(event) => setConfig({ ...config, difficulty: event.target.value })}><option>Beginner</option><option>Intermediate</option><option>Advanced</option><option>Expert</option></select></label><label>Questions<select value={config.questions} onChange={(event) => setConfig({ ...config, questions: event.target.value })}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label><label>Timer (minutes)<select value={config.timer} onChange={(event) => setConfig({ ...config, timer: event.target.value })}><option>10</option><option>20</option><option>30</option></select></label></div>
+    <button className="primary-button wide" disabled={!isOnline} onClick={beginTest}>{isOnline ? "Start test" : "Connect to generate test"}</button>{!isOnline && <p className="offline-feature-note">Test generation needs an internet connection.</p>}
+    {history.length > 0 && <TestHistory history={history} onSelect={setReviewAttempt} />}
+  </section>;
+}
+
+function TestHistory({ history, onSelect }) {
+  return <section className="test-history">
+    <h3>Test history</h3>
+    <ul>{history.map((attempt) => <li key={attempt.id}><span>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(attempt.completedAt))} · {attempt.questions.length} questions</span><strong>{attempt.score === null ? "Review answers" : `${attempt.score}/${attempt.questions.length} correct`}</strong><button className="secondary-button" onClick={() => onSelect(attempt)}>Review</button></li>)}</ul>
+  </section>;
+}
+
+function TestReview({ attempt, onBack, onCreateAnother }) {
+  const questions = attempt.questions || [];
+  const answers = attempt.answers || [];
+  const percentage = attempt.score === null ? null : Math.round((attempt.score / questions.length) * 100);
+  return <>
+    <div className="test-result">
+      <p className="eyebrow">TEST RESULTS</p>
+      <h2>{attempt.score === null ? "Test complete" : `${percentage}%`}</h2>
+      <p>{attempt.score === null ? "Review your written answers below." : `${attempt.score} of ${questions.length} answers correct.`}</p>
+      <div className="test-result-actions"><button className="secondary-button" onClick={onBack}>Back to tests</button><button className="primary-button" onClick={onCreateAnother}>Create another test</button></div>
+    </div>
+    <section className="test-review-list" aria-label="Answer review">
+      <h2>Answer review</h2>
+      {questions.map((question, index) => {
+        const answer = answers[index];
+        const correct = attempt.type === "MCQ" && answer === question.answer;
+        const selectedOption = typeof answer === "number" ? question.options?.[answer] : null;
+        const correctOption = question.options?.[question.answer];
+        return <article className="test-review-question" key={`${attempt.id}-${index}`}>
+          <span className="eyebrow">QUESTION {index + 1}</span>
+          <h3>{question.prompt}</h3>
+          {attempt.type === "MCQ" ? <div className="test-review-answers">
+            {question.options?.map((option, optionIndex) => {
+              const isCorrect = optionIndex === question.answer;
+              const isSelectedWrong = optionIndex === answer && !isCorrect;
+              const className = isCorrect ? "correct" : isSelectedWrong ? "wrong" : "";
+              return <div key={`${optionIndex}-${option}`} className={className}><i>{String.fromCharCode(65 + optionIndex)}</i><span>{option}</span>{isCorrect && <strong>Correct answer</strong>}{isSelectedWrong && <strong>Your answer</strong>}</div>;
+            })}
+            {answer === null || answer === undefined ? <p className="test-answer-status unanswered">Not answered</p> : <p className={`test-answer-status ${correct ? "correct" : "wrong"}`}>{correct ? "Your answer was correct." : `Your answer: ${selectedOption || "Not answered"}.`}</p>}
+          </div> : <div className="test-theory-review"><p><strong>Your answer:</strong> {typeof answer === "string" && answer.trim() ? answer : "Not answered"}</p><p><strong>Suggested answer:</strong> {question.modelAnswer || question.explanation || "No suggested answer provided."}</p></div>}
+          {question.explanation && <p className="test-review-explanation">{question.explanation}</p>}
+          {attempt.type === "MCQ" && !correct && correctOption && <p className="test-correct-answer">Correct answer: {correctOption}</p>}
+        </article>;
+      })}
+    </section>
+  </>;
 }

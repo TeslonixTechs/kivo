@@ -50,52 +50,70 @@ async function generateWithGemini(prompt) {
   let capacityStatus = false;
   let capacityError = "";
   let quotaExceeded = false;
+  let retryCount = 0;
 
   for (const model of models) {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        generationConfig: { responseMimeType: "application/json" },
-        contents: [{ parts: [{ text: prompt }] }]
-      })
-    });
-    if (response.ok) {
-      const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("");
-      const json = text
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/, "")
-        .trim();
-      try {
-        return JSON.parse(json);
-      } catch {
-        const start = json.indexOf("{");
-        const end = json.lastIndexOf("}");
-        if (start >= 0 && end > start) return JSON.parse(json.slice(start, end + 1));
-        throw new Error("Gemini returned invalid JSON");
+    while (true) {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          generationConfig: { responseMimeType: "application/json" },
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("");
+        const json = text
+          .replace(/^```(?:json)?\s*/i, "")
+          .replace(/\s*```$/, "")
+          .trim();
+        try {
+          return JSON.parse(json);
+        } catch {
+          const start = json.indexOf("{");
+          const end = json.lastIndexOf("}");
+          if (start >= 0 && end > start) return JSON.parse(json.slice(start, end + 1));
+          throw new Error("Gemini returned invalid JSON");
+        }
       }
-    }
-    lastStatus = response.status;
-    const providerError = await response.json().catch(() => null);
-    lastError = providerError?.error?.message || "";
-    if ([429, 503].includes(response.status)) {
-      capacityStatus = true;
-      capacityError = lastError;
-    }
-    if (response.status === 429 || /quota exceeded|billing details|rate.?limit/i.test(lastError)) {
-      quotaExceeded = true;
+      lastStatus = response.status;
+      const providerError = await response.json().catch(() => null);
+      lastError = providerError?.error?.message || "";
+      const isQuotaError = response.status === 429 || /quota exceeded|billing details|rate.?limit/i.test(lastError);
+      if ([429, 503].includes(response.status)) {
+        capacityStatus = true;
+        capacityError = lastError;
+      }
+      if (isQuotaError) quotaExceeded = true;
+
+      const isTransientFailure = [500, 502, 503, 504].includes(response.status);
+      if (!isQuotaError && isTransientFailure && retryCount < 2) {
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const delay = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 1000)
+          : 400 * (2 ** retryCount);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        retryCount += 1;
+        continue;
+      }
+      break;
     }
   }
 
   if (quotaExceeded) {
-    throw new Error("Gemini API quota exceeded. Upgrade billing or use an API key with available quota.");
+    const error = new Error("Gemini API quota exceeded. Upgrade billing or use an API key with available quota.");
+    error.statusCode = 429;
+    throw error;
   }
   if (capacityStatus) {
     lastStatus = 503;
     lastError = capacityError || lastError;
   }
-  throw new Error(`Gemini request failed (${lastStatus})${lastError ? `: ${lastError}` : ""}`);
+  const error = new Error(`Gemini request failed (${lastStatus})${lastError ? `: ${lastError}` : ""}`);
+  error.statusCode = capacityStatus ? 503 : 502;
+  throw error;
 }
 
 app.post("/api/study-guide", async (req, res) => {
@@ -163,7 +181,7 @@ ${source.slice(0, 120000)}`;
     res.json({ provider: "gemini", guide: { title, difficulty, ...generated, sourceCount: materials.length } });
   } catch (error) {
     console.error("AI guide generation failed:", error.message);
-    res.status(502).json({ error: error.message });
+    res.status(error.statusCode || 502).json({ error: error.message });
   }
 });
 
@@ -191,7 +209,7 @@ For Theory questions use 0 options and include a modelAnswer and explanation. MC
     res.json({ questions: generated.questions });
   } catch (error) {
     console.error("AI question generation failed:", error.message);
-    res.status(502).json({ error: error.message });
+    res.status(error.statusCode || 502).json({ error: error.message });
   }
 });
 
