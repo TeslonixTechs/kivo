@@ -559,12 +559,17 @@ button { min-height:44px; }
 }
 :root[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
 :root[data-theme="dark"] textarea {
+  background:#0b0f24;
   color:#fff;
   caret-color:#a78bfa;
   color-scheme:dark;
 }
 :root[data-theme="dark"] select {
   color-scheme:dark;
+}
+:root[data-theme="dark"] option {
+  background:#0b0f24;
+  color:#fff;
 }
 :root[data-theme="dark"] .test-question textarea,
 :root[data-theme="dark"] .test-config select,
