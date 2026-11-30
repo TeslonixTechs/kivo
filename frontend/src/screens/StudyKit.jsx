@@ -690,6 +690,15 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   const correctCount = sessionActivity.filter((item) => item.correct).length;
   const answeredCount = sessionActivity.length;
   const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 100;
+  const startSavedSession = () => {
+    const shuffledQuestions = shuffleQuestions(savedQuestions).slice(0, 20);
+    setQuestions(shuffledQuestions);
+    setQuestionIndex(0);
+    setAnswer(null);
+    setSessionId(crypto.randomUUID());
+    setUsingSavedQuestions(true);
+    setQuestionError("Practicing with shuffled questions saved in this study kit.");
+  };
   const loadQuestions = async () => {
     setLoading(true);
     setActivityError("");
@@ -704,7 +713,7 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
     };
     if (!isOnline) {
       if (savedQuestions.length) {
-        startSession(shuffleQuestions(savedQuestions).slice(0, 20), true);
+        startSavedSession();
       } else {
         setQuestionError("Connect to generate questions. No saved questions are available yet.");
       }
@@ -726,11 +735,11 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
         }
       }
     } catch (error) {
-      console.error("Smart study generation failed:", error);
       if (savedQuestions.length) {
-        startSession(shuffleQuestions(savedQuestions).slice(0, 20), true);
-        setQuestionError(`Question generation failed. Practicing with ${Math.min(savedQuestions.length, 20)} shuffled saved questions instead.`);
+        console.warn("Smart study generation failed; using the saved question reserve instead:", error);
+        startSavedSession();
       } else {
+        console.error("Smart study generation failed:", error);
         setQuestionError(error.message || "Question generation failed. Please try again.");
       }
     } finally {
@@ -740,7 +749,7 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   if (!kit.guide) return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">SMART STUDY</p><h2>Generate your study guide first</h2><p>Smart Study creates questions from the summary that is generated from your uploaded notes.</p><StudyActivitySummary activity={activity} /></section>;
   if (!questions.length) return <section className="tab-panel practice">
     <StudyActivitySummary activity={activity} />
-    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p><p className="saved-question-count">{savedQuestions.length} of 50 questions saved for offline practice</p>{questionError && <p className="question-generation-error" role="alert">{questionError}</p>}<button className="primary-button" onClick={loadQuestions}>{isOnline ? questionError ? "Try again" : "Start smart study" : savedQuestions.length ? "Practice saved questions" : "Connect to generate questions"}</button>{!isOnline && !savedQuestions.length && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
+    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p><p className="saved-question-count">{savedQuestions.length} of 50 questions saved for offline practice</p>{questionError && <p className="question-generation-error" role="alert">{questionError}</p>}{isOnline && <button className="primary-button" onClick={loadQuestions}>{questionError ? "Try generating again" : "Generate new questions"}</button>}{savedQuestions.length > 0 && <button className={isOnline ? "secondary-button saved-practice-button" : "primary-button"} onClick={startSavedSession}>Practice saved questions ({savedQuestions.length})</button>}{!isOnline && !savedQuestions.length && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
   </section>;
   const question = questions[questionIndex % questions.length];
   const chooseAnswer = async (index) => {
