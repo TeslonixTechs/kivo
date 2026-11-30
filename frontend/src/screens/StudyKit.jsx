@@ -62,6 +62,27 @@ const requestQuestions = async ({ kit, guide, type = "MCQ", difficulty = "Interm
   return response.json();
 };
 
+const shuffleQuestions = (questions) => {
+  const shuffled = [...questions];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+};
+
+const mergeQuestionReserve = (savedQuestions, newQuestions) => {
+  const merged = [...savedQuestions];
+  const prompts = new Set(merged.map((question) => String(question.prompt || "").trim().toLocaleLowerCase()));
+  for (const question of newQuestions) {
+    const prompt = String(question.prompt || "").trim().toLocaleLowerCase();
+    if (!prompt || prompts.has(prompt)) continue;
+    prompts.add(prompt);
+    merged.push(question);
+  }
+  return merged.slice(-50);
+};
+
 const getGuideTerms = (guide) => {
   const terms = [...(guide?.terms || []), ...(guide?.sections || []).flatMap((section) => section.keyTerms || [])]
     .map((item) => ({
@@ -660,26 +681,58 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   const [sessionId, setSessionId] = useState(() => crypto.randomUUID());
   const [activityError, setActivityError] = useState("");
   const [questionError, setQuestionError] = useState("");
+  const [usingSavedQuestions, setUsingSavedQuestions] = useState(false);
   const activity = kit.studyActivity || [];
+  const savedQuestions = (kit.smartStudyQuestionReserve || []).filter((question) => (
+    question && typeof question.prompt === "string" && Array.isArray(question.options) && Number.isInteger(question.answer)
+  ));
   const sessionActivity = activity.filter((item) => item.sessionId === sessionId);
   const correctCount = sessionActivity.filter((item) => item.correct).length;
   const answeredCount = sessionActivity.length;
   const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 100;
   const loadQuestions = async () => {
-    if (!isOnline) return;
     setLoading(true);
     setActivityError("");
     setQuestionError("");
-    try {
-      const result = await requestQuestions({ kit, guide: kit.guide, type: "MCQ", difficulty: kit.difficulty, count: 20 });
-      if (!Array.isArray(result.questions) || !result.questions.length) throw new Error("No study questions were generated. Please try again.");
-      setQuestions(result.questions || []);
+    setUsingSavedQuestions(false);
+    const startSession = (questionSet, saved = false) => {
+      setQuestions(questionSet);
       setQuestionIndex(0);
       setAnswer(null);
       setSessionId(crypto.randomUUID());
+      setUsingSavedQuestions(saved);
+    };
+    if (!isOnline) {
+      if (savedQuestions.length) {
+        startSession(shuffleQuestions(savedQuestions).slice(0, 20), true);
+      } else {
+        setQuestionError("Connect to generate questions. No saved questions are available yet.");
+      }
+      setLoading(false);
+      return;
+    }
+    try {
+      const result = await requestQuestions({ kit, guide: kit.guide, type: "MCQ", difficulty: kit.difficulty, count: 20 });
+      const generatedQuestions = result.questions;
+      if (!Array.isArray(generatedQuestions) || !generatedQuestions.length) throw new Error("No study questions were generated. Please try again.");
+      startSession(generatedQuestions);
+      const questionReserve = mergeQuestionReserve(kit.smartStudyQuestionReserve || [], generatedQuestions);
+      if (questionReserve.length !== savedQuestions.length || questionReserve.some((question, index) => question !== savedQuestions[index])) {
+        try {
+          await onUpdate({ ...kit, smartStudyQuestionReserve: questionReserve });
+        } catch (error) {
+          console.error("Smart study questions could not be saved:", error);
+          setQuestionError("Your new questions are ready, but the reserve could not be saved. Check your device storage and try again.");
+        }
+      }
     } catch (error) {
       console.error("Smart study generation failed:", error);
-      setQuestionError(error.message || "Question generation failed. Please try again.");
+      if (savedQuestions.length) {
+        startSession(shuffleQuestions(savedQuestions).slice(0, 20), true);
+        setQuestionError(`Question generation failed. Practicing with ${Math.min(savedQuestions.length, 20)} shuffled saved questions instead.`);
+      } else {
+        setQuestionError(error.message || "Question generation failed. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -687,7 +740,7 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
   if (!kit.guide) return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">SMART STUDY</p><h2>Generate your study guide first</h2><p>Smart Study creates questions from the summary that is generated from your uploaded notes.</p><StudyActivitySummary activity={activity} /></section>;
   if (!questions.length) return <section className="tab-panel practice">
     <StudyActivitySummary activity={activity} />
-    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p>{questionError && <p className="question-generation-error" role="alert">{questionError}</p>}<button className="primary-button" disabled={!isOnline} onClick={loadQuestions}>{isOnline ? questionError ? "Try again" : "Start smart study" : "Connect to generate questions"}</button>{!isOnline && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
+    {loading ? <LoadingState label="Generating smart study questions" /> : <div className="practice-card practice-launch"><Sparkles /><h2>Practice from your study guide</h2><p>Questions are generated from the key concepts in your uploaded notes.</p><p className="saved-question-count">{savedQuestions.length} of 50 questions saved for offline practice</p>{questionError && <p className="question-generation-error" role="alert">{questionError}</p>}<button className="primary-button" onClick={loadQuestions}>{isOnline ? questionError ? "Try again" : "Start smart study" : savedQuestions.length ? "Practice saved questions" : "Connect to generate questions"}</button>{!isOnline && !savedQuestions.length && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Smart Study questions need internet.</p>}</div>}
   </section>;
   const question = questions[questionIndex % questions.length];
   const chooseAnswer = async (index) => {
@@ -720,8 +773,9 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
     <section className="tab-panel practice">
       <div className="accuracy"><span>Session accuracy</span><strong>{accuracy}%</strong></div>
       {activityError && <p className="flashcard-error" role="alert">{activityError}</p>}
+      {questionError && <p className="question-generation-error" role="status">{questionError}</p>}
       <div className="practice-card">
-        <span className="eyebrow">QUESTION {questionIndex + 1}</span>
+        <span className="eyebrow">QUESTION {questionIndex + 1} {usingSavedQuestions ? `· SAVED RESERVE (${savedQuestions.length}/50)` : ""}</span>
         <h2>{question.prompt}</h2>
         {answer !== null && (
           <div
