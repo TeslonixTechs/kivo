@@ -111,7 +111,11 @@ const renderInline = (text, definitions = []) => {
 };
 
 export default function StudyNotes({ guide }) {
+  const [reviewedSections, setReviewedSections] = useState([]);
+  const [checkedRevisionPoints, setCheckedRevisionPoints] = useState([]);
   const sections = guide.sections || [];
+  const quickRevision = guide.quickRevision || [];
+  const reviewedCount = reviewedSections.length;
   const definitions = [...(guide.terms || []), ...sections.flatMap((section) => section.keyTerms || [])]
     .map((item) => ({
       term: String(item.term || item.word || "").trim(),
@@ -122,35 +126,96 @@ export default function StudyNotes({ guide }) {
     .sort((a, b) => b.term.length - a.term.length);
   return (
     <article className="guide-document study-notes">
-      <p className="eyebrow">STUDY NOTES FROM YOUR MATERIALS</p>
-      <h2>{guide.title}</h2>
-      {guide.overview && <p className="guide-intro">{renderInline(guide.overview, definitions)}</p>}
+      <header className="study-guide-intro">
+        <p className="eyebrow">GUIDED STUDY · {sections.length} {sections.length === 1 ? "LESSON" : "LESSONS"}</p>
+        <h2>{guide.title}</h2>
+        {guide.overview && <p className="guide-intro">{renderInline(guide.overview, definitions)}</p>}
+      </header>
+
+      {sections.length > 0 && (
+        <section className="learning-path" aria-label="Study guide learning path">
+          <div className="learning-path-heading">
+            <div><p className="eyebrow">YOUR LEARNING PATH</p><h3>Work through each lesson</h3></div>
+            <span>{reviewedCount} of {sections.length} reviewed</span>
+          </div>
+          <div className="learning-path-progress" role="progressbar" aria-label="Lessons reviewed" aria-valuemin="0" aria-valuemax={sections.length} aria-valuenow={reviewedCount}>
+            <i style={{ width: `${(reviewedCount / sections.length) * 100}%` }} />
+          </div>
+          <nav className="learning-path-nav" aria-label="Guide lessons">
+            {sections.map((section, index) => (
+              <a href={`#study-topic-${index + 1}`} key={`${section.heading}-${index}`}>
+                <span>{String(index + 1).padStart(2, "0")}</span>{section.heading}
+              </a>
+            ))}
+          </nav>
+          <div className="learning-objectives">
+            <strong>By the end, you’ll have studied:</strong>
+            <ul>{sections.map((section, index) => <li key={`${section.heading}-objective-${index}`}>{section.heading}</li>)}</ul>
+          </div>
+        </section>
+      )}
 
       {sections.map((section, index) => (
-        <section className="study-note-section" key={`${section.heading}-${index}`}>
-          <div>
-            <span className="study-note-number">{String(index + 1).padStart(2, "0")}</span>
+        <section className="study-note-section" id={`study-topic-${index + 1}`} key={`${section.heading}-${index}`}>
+          <header className="study-lesson-heading">
+            <span className="study-note-number">LESSON {String(index + 1).padStart(2, "0")}</span>
             <h3>{section.heading}</h3>
-            {section.content && <p>{renderInline(section.content, definitions)}</p>}
-            {section.points?.length > 0 && (
+          </header>
+          {section.content && <p className="study-lesson-content">{renderInline(section.content, definitions)}</p>}
+          {section.points?.length > 0 && (
+            <div className="study-key-ideas">
+              <h4>Key ideas</h4>
               <ul>{section.points.map((point, pointIndex) => <li key={pointIndex}>{renderInline(point, definitions)}</li>)}</ul>
-            )}
-            {section.keyTerms?.length > 0 && (
-              <div className="key-terms">
+            </div>
+          )}
+          {section.keyTerms?.length > 0 && (
+            <div className="study-vocabulary">
+              <h4>Important vocabulary</h4>
+              <div className="study-vocabulary-grid">
                 {section.keyTerms.map((term, termIndex) => (
-                  <p key={termIndex}><StudyTerm term={term.term || term.word} meaning={renderInline(term.meaning)} /></p>
+                  <div className="study-vocabulary-card" key={termIndex}>
+                    <strong>{renderInline(term.term || term.word, definitions)}</strong>
+                    <p>{renderInline(term.meaning, definitions)}</p>
+                  </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className={`lesson-review-toggle ${reviewedSections.includes(index) ? "reviewed" : ""}`}
+            aria-pressed={reviewedSections.includes(index)}
+            onClick={() => setReviewedSections((current) => current.includes(index)
+              ? current.filter((item) => item !== index)
+              : [...current, index])}
+          >
+            <span aria-hidden="true">{reviewedSections.includes(index) ? "✓" : index + 1}</span>
+            {reviewedSections.includes(index) ? "Lesson reviewed" : "Mark lesson as reviewed"}
+          </button>
         </section>
       ))}
 
-      {guide.quickRevision?.length > 0 && (
-        <div className="quick-revision">
-          <p className="eyebrow">QUICK REVISION</p>
-          <ul>{guide.quickRevision.map((item, index) => <li key={index}>{renderInline(item, definitions)}</li>)}</ul>
-        </div>
+      {quickRevision.length > 0 && (
+        <section className="quick-revision">
+          <p className="eyebrow">RECALL & REVIEW</p>
+          <h3>Quick revision</h3>
+          <p className="quick-revision-hint">Try to recall each idea before checking it off.</p>
+          <ul>{quickRevision.map((item, index) => (
+            <li key={index}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={checkedRevisionPoints.includes(index)}
+                  onChange={() => setCheckedRevisionPoints((current) => current.includes(index)
+                    ? current.filter((point) => point !== index)
+                    : [...current, index])}
+                />
+                <span>{renderInline(item, definitions)}</span>
+              </label>
+            </li>
+          ))}</ul>
+          <p className="revision-progress">{checkedRevisionPoints.length} of {quickRevision.length} points recalled</p>
+        </section>
       )}
     </article>
   );
