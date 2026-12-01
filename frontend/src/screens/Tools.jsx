@@ -119,10 +119,7 @@ const guideParts = (kit) => {
     ...(guide.sections || []).flatMap((section) => [
       [section.heading || "Study guide section", `${section.heading || ""} ${section.content || ""}`],
       ...(section.points || []).map((point) => ["Key point", point]),
-      ...(section.keyTerms || []).map((term) => [term.term || term.word || "Key term", `${term.term || term.word || ""}: ${term.meaning || ""}`]),
     ]),
-    ...(guide.terms || []).map((term) => [term.term || term.word || "Key term", `${term.term || term.word || ""}: ${term.meaning || ""}`]),
-    ...(guide.quickRevision || []).map((point) => ["Quick revision", point]),
   ].filter(([, text]) => typeof text === "string" && text.trim());
 };
 

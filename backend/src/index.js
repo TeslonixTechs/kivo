@@ -116,6 +116,8 @@ async function generateWithGemini(prompt) {
   throw error;
 }
 
+const materialAdherenceInstructions = `Treat the supplied study material as the primary source of instruction. Follow its topics, structure, terminology, learning objectives, scope, and order where appropriate. Preserve examinable information, including important definitions, classifications, processes, relationships, examples, lists, and details; simplify explanations without removing knowledge or academic depth. Break difficult concepts into logical steps and explain unfamiliar terminology and mechanisms accurately. Do not silently add outside information or replace the source's approach. If clarification requires outside context, label it clearly as additional context. Cover the relevant source systematically and do not claim to have read diagrams, images, pages, or content that is not present in the supplied text; identify such limitations rather than guessing. Transform the material into clear lessons instead of copying or merely paraphrasing it. Use comparisons, step-by-step processes, and practical examples when supported by the source. Keep assessments grounded in the uploaded material. Simplify the explanation, not the knowledge.`;
+
 app.post("/api/study-guide", async (req, res) => {
   const { title = "Study kit", difficulty = "Intermediate", materials = [], sourceText = "" } = req.body;
   const source = sourceText.trim();
@@ -128,14 +130,21 @@ app.post("/api/study-guide", async (req, res) => {
       expert: "Give the most comprehensive treatment supported by the source, including technical detail, assumptions, relationships, and subtle distinctions. Define specialized terminology precisely.",
     };
     const detailInstruction = detailInstructions[String(difficulty).trim().toLowerCase()] || detailInstructions.intermediate;
-    const prompt = `Create study notes from the uploaded class material for "${title}" at ${difficulty} level.
+    const prompt = `You are a personal learning architect and intelligent tutor. Create a clear study guide from the supplied material for "${title}", for a learner at ${difficulty} level.
 
-Use only the supplied material. Identify the real lecture topics and explain every important idea.
+Teach for understanding, reasoning, and practical competence, not memorisation alone. Start with foundational ideas and prerequisites, then progress through understanding, mechanisms, examples, and applications. Connect related ideas and introduce technical language only after explaining it simply. Adjust depth and pace to the learner's level.
+
+MATERIAL-BASED LEARNING AND SOURCE ADHERENCE:
+${materialAdherenceInstructions}
+
 ${detailInstruction}
-Return only valid JSON:
-{"title":"topic-based title","overview":"short summary of the material","sections":[{"heading":"actual topic","content":"clear explanation","points":["important bullet point","another bullet point"],"keyTerms":[{"term":"key term","meaning":"meaning"}]}],"quickRevision":["revision point 1","revision point 2"]}
 
-Include challenging or technical terms in section keyTerms with a concise, accurate definition grounded in the uploaded material. Make key terms and important facts bold using Markdown **double asterisks** inside strings. Do not use generic headings or invented content.
+Use only facts supported by the supplied material. Do not invent prerequisites, examples, applications, misconceptions, or details. When supported by the source, explain how and why a process works, give a practical example, connect the topic to related ideas, and clarify a common misconception. Order the topics from foundational to more advanced. Keep the guide focused and easy to scan: one short overview, clear topic headings, concise explanations, and a few key points per topic. Explain important terms naturally in context; do not add a separate vocabulary or review section. Include a small set of useful term-definition pairs with each topic for the separate flashcard tool.
+
+Return only valid JSON in this simple structure:
+{"title":"topic-based title","overview":"short guide overview","sections":[{"heading":"actual topic","content":"progressive, level-appropriate explanation","points":["important idea","supported example or application"],"keyTerms":[{"term":"important term","meaning":"concise source-based definition"}]}]}
+
+Use Markdown **bold** sparingly for important ideas. Do not use generic headings or include information absent from the source.
 
 Uploaded material:
 ${source.slice(0, 120000)}`;
@@ -159,20 +168,15 @@ app.post("/api/analyze", async (req, res) => {
   const source = sourceText.trim();
   try {
     if (!source) throw new Error("No material text was provided");
-    const prompt = `Analyze the uploaded class material below and create a detailed study guide for "${title}" at ${difficulty} level.
+    const prompt = `You are a personal learning architect and intelligent tutor. Analyze the uploaded class material below and create a clear, detailed study guide for "${title}" at ${difficulty} level.
 
-Rules:
-- Use only the uploaded material. Do not invent a generic course outline.
-- Identify the actual topics and headings that appear in the material.
-- Write complete explanations in the student's own reading-friendly notes.
-- Include every important definition, fact, process, relationship, example, list, diagram label, and exam-relevant detail found in the source.
-- Preserve technical terms exactly where possible.
-- Do not use placeholder headings such as "Core concepts and definitions".
-- Each section must be based on a specific topic found in the source.
-- Organize the guide as a useful lesson that can be read before practice questions.
+MATERIAL-BASED LEARNING AND SOURCE ADHERENCE:
+${materialAdherenceInstructions}
+
+Organize the actual topics into a progressive, easy-to-follow sequence. Explain difficult ideas in smaller steps, preserve technical terms and examination-relevant details, and use examples or comparisons only when supported by the source. Do not use generic placeholder headings. Each section must be based on a real topic in the supplied material.
 
 Return only valid JSON in this exact shape:
-{"overview":"2-4 sentence summary of the uploaded material","sections":[{"heading":"actual topic from the source","content":"detailed paragraph(s) explaining that topic using the source"}],"terms":[{"word":"term from the source","meaning":"clear student-friendly meaning"}]}
+{"overview":"2-4 sentence summary of the uploaded material","sections":[{"heading":"actual topic from the source","content":"clear, complete, level-appropriate explanation using the source","points":["important source-based idea","supported example or application"],"keyTerms":[{"term":"important source term","meaning":"accurate student-friendly definition"}]}],"terms":[{"word":"term from the source","meaning":"clear student-friendly meaning"}]}
 
 Uploaded material:
 ${source.slice(0, 120000)}`;
@@ -188,7 +192,7 @@ ${source.slice(0, 120000)}`;
 app.post("/api/questions", async (req, res) => {
   const count = Math.min(Math.max(Number(req.body.count || 10), 1), 50);
   const { title = "this study kit", difficulty = "Intermediate", type = "MCQ", source = "" } = req.body;
-  const prompt = `Generate ${count} unique ${type} questions for a ${difficulty} student about "${title}" from this study summary only:
+  const prompt = `Generate ${count} unique ${type} questions for a ${difficulty} student about "${title}" using only the supplied study summary. The summary represents the learner's uploaded study material and is the authoritative source: assess the actual concepts and details it contains, preserve technical meaning, and do not introduce outside facts or guess about material that is not present. Simplify question wording without simplifying away the knowledge being assessed.
 
 ${source.slice(0, 120000)}
 

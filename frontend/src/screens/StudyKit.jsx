@@ -166,11 +166,8 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
       ...(guide.sections || []).flatMap((section) => [
         section.heading,
         section.content,
-        ...(section.points || []),
-        ...(section.keyTerms || []).map((term) => `${term.term || term.word}: ${term.meaning}`)
-      ]),
-      ...(guide.terms || []).map((term) => `${term.term || term.word}: ${term.meaning}`),
-      ...(guide.quickRevision || [])
+        ...(section.points || [])
+      ])
     ].filter(Boolean).join("\n\n");
     await navigator.clipboard.writeText(notes);
     setCopied(true);
@@ -189,10 +186,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
       guide.overview,
       ...(guide.sections || []).flatMap((section) => [
         section.heading, section.content, ...(section.points || []),
-        ...(section.keyTerms || []).map((term) => `${term.term || term.word}: ${term.meaning}`),
       ]),
-      ...(guide.terms || []).map((term) => `${term.term || term.word}: ${term.meaning}`),
-      ...(guide.quickRevision || []),
     ].filter(Boolean).join(". ");
     const utterance = new SpeechSynthesisUtterance(content);
     utterance.onend = () => setReadingAloud(false);
@@ -256,22 +250,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
       for (const point of section.points || []) {
         writeText(`- ${point}`, { size: 11, indent: 10, gap: 4 });
       }
-      for (const term of section.keyTerms || []) {
-        writeText(`${term.term || term.word}: ${term.meaning}`, { size: 10, indent: 10, gap: 4 });
-      }
       y += 10;
-    }
-    if (guide.terms?.length) {
-      writeText("Key terms", { size: 17, bold: true, color: [35, 29, 65], gap: 7 });
-      for (const term of guide.terms) {
-        writeText(`${term.term || term.word}: ${term.meaning}`, { size: 10, indent: 10, gap: 4 });
-      }
-    }
-    if (guide.quickRevision?.length) {
-      writeText("Quick revision", { size: 17, bold: true, color: [35, 29, 65], gap: 7 });
-      for (const point of guide.quickRevision) {
-        writeText(`- ${point}`, { size: 11, indent: 10, gap: 4 });
-      }
     }
     const pageCount = pdf.internal.getNumberOfPages();
     for (let page = 1; page <= pageCount; page += 1) {
@@ -355,12 +334,9 @@ function GuideEditor({ guide, onChange }) {
         : section),
     });
   };
-  const updateTerms = (terms, update) => terms.map((term, index) => index === update.index
-    ? { ...term, [update.field]: update.value }
-    : term);
   const addSection = () => onChange({
     ...guide,
-    sections: [...(guide.sections || []), { heading: "New section", content: "", points: [], keyTerms: [] }],
+    sections: [...(guide.sections || []), { heading: "New section", content: "", points: [] }],
   });
   const removeSection = (sectionIndex) => onChange({
     ...guide,
@@ -394,53 +370,9 @@ function GuideEditor({ guide, onChange }) {
             Key points <span className="guide-editor-hint">One point per line</span>
             <textarea value={(section.points || []).join("\n")} onChange={(event) => updateSection(sectionIndex, { points: event.target.value.split("\n").filter((point) => point.trim()) })} />
           </label>
-          <div className="guide-editor-terms">
-            <span>Defined terms</span>
-            {(section.keyTerms || []).map((term, termIndex) => (
-              <div className="guide-editor-term" key={termIndex}>
-                <input aria-label="Term" value={term.term || term.word || ""} onChange={(event) => updateSection(sectionIndex, {
-                  keyTerms: updateTerms(section.keyTerms || [], { index: termIndex, field: term.term === undefined ? "word" : "term", value: event.target.value }),
-                })} />
-                <textarea aria-label={`Definition of ${term.term || term.word}`} value={term.meaning || ""} onChange={(event) => updateSection(sectionIndex, {
-                  keyTerms: updateTerms(section.keyTerms || [], { index: termIndex, field: "meaning", value: event.target.value }),
-                })} />
-                <button type="button" className="delete-material" aria-label="Remove term" onClick={() => updateSection(sectionIndex, { keyTerms: (section.keyTerms || []).filter((_, index) => index !== termIndex) })}><Trash2 size={15} /></button>
-              </div>
-            ))}
-            <button type="button" className="secondary-button" onClick={() => updateSection(sectionIndex, {
-              keyTerms: [...(section.keyTerms || []), { term: "", meaning: "" }],
-            })}>Add defined term</button>
-          </div>
         </section>
       ))}
-      <div className="guide-editor-terms">
-        <span>Additional defined terms</span>
-        {(guide.terms || []).map((term, termIndex) => (
-          <div className="guide-editor-term" key={termIndex}>
-            <input aria-label="Term" value={term.term || term.word || ""} onChange={(event) => onChange({
-              ...guide,
-              terms: updateTerms(guide.terms || [], { index: termIndex, field: term.term === undefined ? "word" : "term", value: event.target.value }),
-            })} />
-            <textarea aria-label={`Definition of ${term.term || term.word}`} value={term.meaning || ""} onChange={(event) => onChange({
-              ...guide,
-              terms: updateTerms(guide.terms || [], { index: termIndex, field: "meaning", value: event.target.value }),
-            })} />
-            <button type="button" className="delete-material" aria-label="Remove term" onClick={() => onChange({
-              ...guide,
-              terms: (guide.terms || []).filter((_, index) => index !== termIndex),
-            })}><Trash2 size={15} /></button>
-          </div>
-        ))}
-        <button type="button" className="secondary-button" onClick={() => onChange({
-          ...guide,
-          terms: [...(guide.terms || []), { term: "", meaning: "" }],
-        })}>Add defined term</button>
-      </div>
       <button type="button" className="secondary-button" onClick={addSection}>Add section</button>
-      <label>
-        Quick revision <span className="guide-editor-hint">One item per line</span>
-        <textarea value={(guide.quickRevision || []).join("\n")} onChange={(event) => onChange({ ...guide, quickRevision: event.target.value.split("\n").filter((point) => point.trim()) })} />
-      </label>
     </div>
   );
 }
@@ -605,10 +537,10 @@ function Flashcards({ kit, onUpdate }) {
   };
 
   if (!kit.guide) {
-    return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">FLASHCARDS</p><h2>Generate your study guide first</h2><p>Flashcards are created from the defined terms in your study guide.</p></section>;
+    return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">FLASHCARDS</p><h2>Generate your study guide first</h2><p>Flashcards are created from key terms found in the study material.</p></section>;
   }
   if (!terms.length) {
-    return <section className="tab-panel flashcards-panel"><div className="generate-state"><div><BookOpen /></div><p className="eyebrow">FLASHCARDS</p><h2>No key terms yet</h2><p>Import a deck or add defined terms to your study guide.</p></div>{transferControls}</section>;
+    return <section className="tab-panel flashcards-panel"><div className="generate-state"><div><BookOpen /></div><p className="eyebrow">FLASHCARDS</p><h2>No flashcard terms found</h2><p>Import a flashcard deck to add cards to this kit.</p></div>{transferControls}</section>;
   }
   if (!card) {
     return (
