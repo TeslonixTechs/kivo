@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlarmClock, BookOpen, CalendarDays, CheckCircle2, Clock3, Search, Target } from "lucide-react";
 import AppShell from "../components/AppShell";
+import NumberStepper from "../components/NumberStepper";
 
 const startOfDay = (value) => {
   const date = new Date(value);
@@ -160,7 +161,8 @@ function FocusTimer({ onAddActivity }) {
     }
   });
   useEffect(() => {
-    if (restored && Number.isFinite(restored.secondsLeft) && [15, 25, 45, 60].includes(restored.minutes)) {
+    if (restored && Number.isInteger(restored.minutes) && restored.minutes >= 1 && restored.minutes <= 180
+      && Number.isFinite(restored.secondsLeft) && restored.secondsLeft >= 0 && restored.secondsLeft <= restored.minutes * 60) {
       setMinutes(restored.minutes);
       setSecondsLeft(restored.secondsLeft);
       setStartedAt(restored.startedAt);
@@ -203,10 +205,10 @@ function FocusTimer({ onAddActivity }) {
     setRunning(true);
     setSaveError("");
   };
-  const chooseMinutes = (value) => {
-    setRunning(false);
-    setMinutes(value);
-    setSecondsLeft(value * 60);
+  const setDuration = (nextMinutes) => {
+    if (running) return;
+    setMinutes(nextMinutes);
+    setSecondsLeft(nextMinutes * 60);
     setStartedAt(null);
   };
   const formatted = `${String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:${String(secondsLeft % 60).padStart(2, "0")}`;
@@ -214,8 +216,9 @@ function FocusTimer({ onAddActivity }) {
     <div className="tool-content focus-tool">
       <header className="tool-heading"><div><p className="eyebrow">FOCUS MODE</p><h2>Focus session</h2><p>Take a short, distraction-free session. Completed time is added to your progress.</p></div></header>
       <section className="tool-card timer-card"><Clock3 />
-        <div className="timer-display" role="timer" aria-live="off">{formatted}</div>
-        <div className="timer-presets" aria-label="Session length">{[15, 25, 45, 60].map((value) => <button key={value} className={minutes === value ? "selected" : ""} disabled={running} onClick={() => chooseMinutes(value)}>{value} min</button>)}</div>
+        {running || secondsLeft !== minutes * 60
+          ? <div className="timer-display" role="timer" aria-live="off">{formatted}</div>
+          : <NumberStepper value={minutes} onChange={setDuration} min={1} max={180} label="Focus duration in minutes" unit="minutes" disabled={running} className="timer-number-stepper" />}
         <div className="timer-actions"><button className="primary-button" onClick={toggle}>{running ? "Pause session" : "Start focusing"}</button>{(running || secondsLeft !== minutes * 60) && <button className="secondary-button" onClick={() => finish(false)}>Finish early</button>}</div>
         {saveError && <p className="flashcard-error" role="alert">{saveError}</p>}
         <p className="tool-note">Completed sessions only count toward your study-time totals.</p>

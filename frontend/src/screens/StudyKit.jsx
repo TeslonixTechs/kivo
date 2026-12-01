@@ -6,6 +6,7 @@ import mammoth from "mammoth/mammoth.browser";
 import JSZip from "jszip";
 import AppShell from "../components/AppShell";
 import LoadingState from "../components/LoadingState";
+import NumberStepper from "../components/NumberStepper";
 import StudyNotes from "../components/StudyNotes";
 import { apiUrl } from "../lib/api";
 
@@ -905,7 +906,7 @@ function TestView({ kit, onUpdate, isOnline }) {
   </section> : loading ? <LoadingState label="Generating your test" /> : <section className="tab-panel test-create">
     <p className="eyebrow">ASSESS YOUR PROGRESS</p><h2>Create a test</h2>
     <div className="test-types">{["MCQ", "Theory"].map((type) => <button key={type} className={config.type === type ? "selected" : ""} onClick={() => setConfig({ ...config, type })}>{type}</button>)}</div>
-    <div className="test-config"><label>Difficulty<select value={config.difficulty} onChange={(event) => setConfig({ ...config, difficulty: event.target.value })}><option>Beginner</option><option>Intermediate</option><option>Advanced</option><option>Expert</option></select></label><label>Questions<select value={config.questions} onChange={(event) => setConfig({ ...config, questions: event.target.value })}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label><label>Timer (minutes)<select value={config.timer} onChange={(event) => setConfig({ ...config, timer: event.target.value })}><option>10</option><option>20</option><option>30</option></select></label></div>
+    <div className="test-config"><label>Difficulty<select value={config.difficulty} onChange={(event) => setConfig({ ...config, difficulty: event.target.value })}><option>Beginner</option><option>Intermediate</option><option>Advanced</option><option>Expert</option></select></label><label>Number of questions<NumberStepper value={config.questions} onChange={(questions) => setConfig({ ...config, questions })} min={1} max={50} label="Number of questions" /></label><label>Test time<NumberStepper value={config.timer} onChange={(timer) => setConfig({ ...config, timer })} min={1} max={180} label="Test time in minutes" unit="minutes" /></label></div>
     <button className="primary-button wide" disabled={!isOnline} onClick={beginTest}>{isOnline ? "Start test" : "Connect to generate test"}</button>{!isOnline && <p className="offline-feature-note">Test generation needs an internet connection.</p>}
     {history.length > 0 && <TestHistory history={history} onSelect={setReviewAttempt} />}
   </section>;
