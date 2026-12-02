@@ -25,5 +25,6 @@ The API runs at `http://localhost:4000`.
 
 ## AI provider
 
-The included API generates a useful built-in study guide when no provider credentials are configured.
-Set `OPENAI_API_KEY` or `GEMINI_API_KEY` in your environment before connecting provider-specific document analysis.
+The backend uses Grok for study-guide and question generation. Set `GROK_API_KEY` in the backend environment; `GROK_MODEL` is optional and defaults to `grok-4.7`. Commented Gemini and OpenAI provider implementations are kept in `backend/src/services/ai/providers/` as inactive alternatives. To switch, uncomment the desired implementation in its provider file, select it in `backend/src/services/ai/index.js`, and configure its matching environment variables.
+
+The backend is organized into `routes/`, `services/ai/providers/`, `services/prompts/`, and `middleware/`. `src/app.js` composes the Express application, while `src/server.js` starts it locally and on Render. `src/index.js` remains the serverless entry point used by Vercel.
