@@ -99,6 +99,8 @@ const getGuideTerms = (guide) => {
 export default function StudyKit({ kit, onNavigate, onUpdate }) {
   const [tab, setTab] = useState("guide");
   const [generating, setGenerating] = useState(false);
+  const [guideProgress, setGuideProgress] = useState(0);
+  const [guideProgressStage, setGuideProgressStage] = useState("reading");
   const [guideError, setGuideError] = useState("");
   const [copied, setCopied] = useState(false);
   const [editingGuide, setEditingGuide] = useState(false);
@@ -109,6 +111,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
   const input = useRef(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pastedText, setPastedText] = useState("");
+  const generationProgressTimer = useRef(null);
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -120,30 +123,54 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
     };
   }, []);
   useEffect(() => () => window.speechSynthesis?.cancel(), []);
+  useEffect(() => () => window.clearInterval(generationProgressTimer.current), []);
   const addFiles = (files) => {
     const materials = [...files].map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size, type: file.type, blob: file, createdAt: new Date().toISOString() }));
     onUpdate({ ...kit, materials: [...(kit.materials || []), ...materials] });
   };
   const generate = async () => {
     setGenerating(true);
+    setGuideProgress(0);
+    setGuideProgressStage("reading");
     setGuideError("");
     try {
-      const sourceText = await Promise.all((kit.materials || []).map(extractMaterialText));
+      const materials = kit.materials || [];
+      let completedMaterials = 0;
+      const sourceText = await Promise.all(materials.map(async (material) => {
+        try {
+          return await extractMaterialText(material);
+        } finally {
+          completedMaterials += 1;
+          setGuideProgress(Math.round((completedMaterials / materials.length) * 20));
+        }
+      }));
+      setGuideProgress(20);
+      setGuideProgressStage("generating");
+      window.clearInterval(generationProgressTimer.current);
+      generationProgressTimer.current = window.setInterval(() => {
+        setGuideProgress((progress) => Math.min(90, progress + 1));
+      }, 2000);
       const response = await fetch(apiUrl("/api/study-guide"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: kit.title, difficulty: kit.difficulty, materials: kit.materials || [], sourceText: sourceText.filter(Boolean).join("\n\n") })
+        body: JSON.stringify({ title: kit.title, difficulty: kit.difficulty, materials, sourceText: sourceText.filter(Boolean).join("\n\n") })
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
         throw new Error(error.error || "Study guide generation failed.");
       }
       const result = await response.json();
+      window.clearInterval(generationProgressTimer.current);
+      setGuideProgressStage("saving");
+      setGuideProgress(96);
       await onUpdate({ ...kit, progress: 25, guide: result.guide });
-      setGenerating(false);
+      setGuideProgress(100);
     } catch (error) {
       console.error("Study guide generation failed:", error);
       setGuideError("We couldn't generate your study notes. Please try again.");
+    } finally {
+      window.clearInterval(generationProgressTimer.current);
+      generationProgressTimer.current = null;
       setGenerating(false);
     }
   };
@@ -282,7 +309,11 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
             <button className="primary-button" onClick={() => setTab("materials")}>Go to Materials</button>
           </div>
         ) : generating ? (
-          <LoadingState label="Preparing your notes..." />
+          <LoadingState
+            label={guideProgressStage === "reading" ? "Reading your materials..." : guideProgressStage === "saving" ? "Saving your study guide..." : "Generating your study guide..."}
+            progress={guideProgress}
+            progressNote={guideProgressStage === "generating" ? "Estimated progress" : guideProgressStage === "reading" ? "Reading materials" : "Almost done"}
+          />
         ) : kit.guide ? (
           <div>
             <div className="guide-actions">
