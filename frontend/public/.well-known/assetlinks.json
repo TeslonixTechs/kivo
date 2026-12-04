@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.kivo",
+      "sha256_cert_fingerprints": [
+        "9A:65:F2:52:3D:40:3E:4F:54:7E:8C:8A:FB:06:3E:17:B2:C7:2C:21:B3:2B:D0:11:DF:25:36:80:0A:DA:E6:BA"
+      ]
+    }
+  }
+]
