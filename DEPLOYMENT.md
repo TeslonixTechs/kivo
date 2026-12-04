@@ -8,8 +8,8 @@
 3. Set the build command to `npm install`.
 4. Set the start command to `npm start`.
 5. Add these environment variables:
-   - `GROK_API_KEY`: your xAI API key
-   - `GROK_MODEL`: `grok-4.7` (optional; this is the default)
+   - `GEMINI_API_KEY`: your Google AI Studio API key
+   - `GEMINI_MODEL`: `gemini-3.8-flash` (optional; this is the default)
    - `ALLOWED_ORIGINS`: comma-separated frontend origins, for example `https://kivo-study-app.vercel.app,https://kivo-app.netlify.app`
 6. Deploy and copy the backend URL, for example `https://kivo-api.onrender.com`.
 

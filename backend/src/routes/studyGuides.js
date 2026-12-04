@@ -1,5 +1,5 @@
 import { Router } from "express";
-import generateStructuredContent from "../services/ai/index.js";
+import generateStructuredContent, { activeProvider } from "../services/ai/index.js";
 import { buildAnalyzePrompt, buildStudyGuidePrompt } from "../services/prompts/studyGuides.js";
 
 const router = Router();
@@ -12,7 +12,7 @@ router.post("/study-guide", async (req, res) => {
     if (!source) throw new Error("No material text was provided");
     const generated = await generateStructuredContent(buildStudyGuidePrompt({ title, difficulty, source }));
     if (!generated?.overview || !Array.isArray(generated.sections)) throw new Error("Invalid AI response");
-    res.json({ provider: "grok", guide: { title, difficulty, ...generated, sourceCount: materials.length } });
+    res.json({ provider: activeProvider, guide: { title, difficulty, ...generated, sourceCount: materials.length } });
   } catch (error) {
     console.error("AI guide generation failed:", error.message);
     const providerNotConfigured = error.message === "AI provider is not configured";
@@ -32,7 +32,7 @@ router.post("/analyze", async (req, res) => {
     if (!source) throw new Error("No material text was provided");
     const generated = await generateStructuredContent(buildAnalyzePrompt({ title, difficulty, source }));
     if (!generated?.overview || !Array.isArray(generated.sections)) throw new Error("Invalid AI response");
-    res.json({ provider: "grok", guide: { title, difficulty, ...generated, sourceCount: materials.length } });
+    res.json({ provider: activeProvider, guide: { title, difficulty, ...generated, sourceCount: materials.length } });
   } catch (error) {
     console.error("AI guide generation failed:", error.message);
     res.status(error.statusCode || 502).json({ error: error.message });

@@ -1,8 +1,3 @@
-/*
-Historical Gemini provider implementation. It is intentionally inactive.
-To switch, enable this provider in ../index.js and configure GEMINI_API_KEY
-and optionally GEMINI_MODEL.
-
 const parseJson = (text) => {
   const json = text.replace(/^```(?:json)?(?:\r?\n)?/i, "").replace(/\s*```$/, "").trim();
   try {
@@ -59,4 +54,3 @@ export default async function generateWithGemini(prompt) {
     throw error;
   }
 }
-*/
