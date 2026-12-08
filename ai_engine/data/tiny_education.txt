@@ -1,0 +1,31 @@
+Artificial intelligence is a broad field concerned with machines that perform tasks
+associated with human reasoning, perception, language, or decision making.
+Machine learning is one approach within artificial intelligence. Instead of writing
+every rule by hand, a learner adjusts its parameters using examples and a measure
+of error. Deep learning is machine learning built from networks with many layers.
+
+A neural network transforms numbers through connected layers. A weight controls
+how strongly one signal affects another. A bias shifts a signal before an activation
+function is applied. During training, the model makes a prediction, compares it
+with a target, and uses the error to update weights and biases.
+
+Text must be represented as numbers before a neural network can process it.
+A tokenizer assigns an integer to each text unit. This tiny demonstration uses
+one character per token so the mapping is easy to inspect. Production language
+models usually use subword tokenizers, which represent common pieces of words.
+
+A transformer reads a sequence using attention. Each position can compare its
+query with keys from earlier positions and combine the corresponding values.
+Causal masking prevents a language model from looking at future characters
+when it learns to predict the next one. Position embeddings give the model
+information about where each character appears.
+
+The training objective in this example is next-character prediction. The model
+sees a short context and tries to predict the character that follows it. Cross
+entropy measures the difference between its predictions and the correct answer.
+Gradient descent changes parameters in the direction that reduces this error.
+
+Learning from a tiny corpus is useful for understanding mechanics, not for
+building a capable assistant. A small model memorizes patterns and produces
+rough text. Better language models require much larger, carefully selected
+datasets, more computation, evaluation, and safeguards.
