@@ -42,3 +42,7 @@ export default async function generateWithOpenAI(prompt) {
   return parseJson(data.choices?.[0]?.message?.content || "");
 }
 */
+
+export default async function generateWithOpenAI(_prompt) {
+  throw new Error("OpenAI provider is inactive. Configure and enable a provider implementation.");
+}

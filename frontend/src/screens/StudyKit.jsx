@@ -12,39 +12,102 @@ import { apiUrl } from "../lib/api";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
-const extractMaterialText = async (material) => {
-  if (!material.blob) return "";
+const extractMaterial = async (material) => {
+  const source = {
+    id: material.id,
+    name: material.name,
+    role: material.role || "lecture",
+    segments: [],
+    limitations: [],
+  };
+  if (!material.blob) {
+    source.limitations.push("Original file is unavailable in this browser.");
+    return source;
+  }
   const name = material.name.toLowerCase();
   if (/\.pdf$/i.test(name)) {
     const pdf = await pdfjs.getDocument({ data: await material.blob.arrayBuffer() }).promise;
-    const pages = [];
+    if (pdf.numPages > 500) throw new Error(`${material.name} exceeds the 500-page extraction limit.`);
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
-      pages.push(content.items.map((item) => item.str || "").join(" "));
+      source.segments.push({
+        sourceId: `${material.id}-page-${pageNumber}`,
+        location: `Page ${pageNumber}`,
+        text: content.items.map((item) => item.str || "").join(" ").trim(),
+      });
     }
-    return `${material.name}\n${pages.join("\n\n")}`;
+    if (source.segments.every((segment) => !segment.text)) {
+      source.limitations.push("No selectable text was found; scanned pages and diagrams were not analyzed.");
+    }
+    return source;
   }
   if (/\.docx$/i.test(name)) {
     const result = await mammoth.extractRawText({ arrayBuffer: await material.blob.arrayBuffer() });
-    return `${material.name}\n${result.value}`;
+    source.segments.push({ sourceId: `${material.id}-document`, location: "Document", text: result.value.trim() });
+    source.limitations.push("Document text is extracted without reliable page references.");
+    return source;
   }
   if (/\.pptx$/i.test(name)) {
     const zip = await JSZip.loadAsync(await material.blob.arrayBuffer());
     const slideFiles = Object.keys(zip.files).filter((path) => /^ppt\/slides\/slide\d+\.xml$/i.test(path)).sort((a, b) => Number(a.match(/(\d+)/)?.[1]) - Number(b.match(/(\d+)/)?.[1]));
-    const slides = [];
     for (const slideFile of slideFiles) {
       const xml = await zip.file(slideFile).async("text");
       const text = [...xml.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((match) => match[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")).join(" ");
-      slides.push(text);
+      const slideNumber = Number(slideFile.match(/slide(\d+)\.xml$/i)?.[1]);
+      source.segments.push({
+        sourceId: `${material.id}-slide-${slideNumber}`,
+        location: `Slide ${slideNumber}`,
+        text: text.trim(),
+      });
     }
-    return `${material.name}\n${slides.map((slide, index) => `Slide ${index + 1}: ${slide}`).join("\n\n")}`;
+    source.limitations.push("Slide images and diagrams are not analyzed.");
+    return source;
   }
-  if (/\.txt$|\.md$|\.csv$|\.json$|\.xml$/i.test(name)) return `${material.name}\n${await material.blob.text()}`;
-  return "";
+  if (/\.txt$|\.md$|\.csv$|\.json$|\.xml$/i.test(name)) {
+    source.segments.push({ sourceId: `${material.id}-document`, location: "Document", text: (await material.blob.text()).trim() });
+    return source;
+  }
+  if (/\.rtf$/i.test(name)) {
+    const rtf = await material.blob.text();
+    const text = rtf
+      .replace(/\\'[0-9a-f]{2}/gi, " ")
+      .replace(/\\par[d]?/gi, "\n")
+      .replace(/\\tab/gi, " ")
+      .replace(/\\[a-z]+-?\d* ?/gi, "")
+      .replace(/[{}]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    source.segments.push({ sourceId: `${material.id}-document`, location: "Document", text });
+    source.limitations.push("RTF formatting and layout are not retained.");
+    return source;
+  }
+  if (/^image\//.test(material.type || "") || /\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) {
+    source.limitations.push("Image and diagram content was not analyzed; add a text description or an accessible text source.");
+    return source;
+  }
+  source.limitations.push("This file type is not supported for text extraction.");
+  return source;
 };
 
 const requestQuestions = async ({ kit, guide, type = "MCQ", difficulty = "Intermediate", count = 10 }) => {
+  const source = [
+    guide?.introduction,
+    guide?.overview,
+    ...(guide?.learningObjectives || []),
+    ...(guide?.sections || []).map((section) => (
+      `${section.heading}: ${section.content}${section.sourceRefs?.length
+        ? `\nSource references: ${section.sourceRefs.map((reference) => `${reference.sourceId} ${reference.location || ""}`).join(", ")}`
+        : ""}`
+    )),
+    ...(guide?.classificationTables || []).flatMap((table) => [
+      table.title,
+      ...(table.rows || []).map((row) => row.join(" | ")),
+    ]),
+    ...(guide?.references || []).map((reference) => (
+      `Source ${reference.sourceId}: ${reference.name}, ${reference.role}, ${(reference.locations || []).join(", ")}`
+    )),
+  ].filter(Boolean).join("\n\n");
   const response = await fetch(apiUrl("/api/questions"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -53,7 +116,13 @@ const requestQuestions = async ({ kit, guide, type = "MCQ", difficulty = "Interm
       difficulty,
       type,
       count,
-      source: guide?.overview ? [guide.overview, ...(guide.sections || []).map((section) => `${section.heading}: ${section.content}`)].join("\n\n") : ""
+      source,
+      sourceSections: (guide?.sections || []).map(({ heading, content, sourceRefs }) => ({
+        heading,
+        content,
+        sourceRefs: sourceRefs || [],
+      })),
+      sourceDocuments: kit.sourceDocuments || [],
     })
   });
   if (!response.ok) {
@@ -96,8 +165,30 @@ const getGuideTerms = (guide) => {
   ));
 };
 
+const getQuestionSourceLabels = (question, sources = []) => {
+  const sourceNames = new Map(
+    sources.map((source) => [source.id, source.name]),
+  );
+  return (question.sourceRefs || []).map((reference) => {
+    const sourceId = typeof reference === "string" ? reference : reference.sourceId;
+    const location = typeof reference === "string" ? "" : reference.location;
+    return [sourceNames.get(sourceId) || sourceId, location].filter(Boolean).join(" · ");
+  }).filter(Boolean);
+};
+
+const noteModes = {
+  comprehensive: "Comprehensive notes",
+  understanding: "Understanding notes",
+  examination: "Examination notes",
+};
+const allNoteModes = Object.keys(noteModes);
+
 export default function StudyKit({ kit, onNavigate, onUpdate }) {
   const [tab, setTab] = useState("guide");
+  const [editingAcademic, setEditingAcademic] = useState(false);
+  const [activeGuideMode, setActiveGuideMode] = useState(
+    kit.noteMode === "all" ? "comprehensive" : kit.noteMode || "comprehensive",
+  );
   const [generating, setGenerating] = useState(false);
   const [guideProgress, setGuideProgress] = useState(0);
   const [guideProgressStage, setGuideProgressStage] = useState("reading");
@@ -125,8 +216,8 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
   useEffect(() => () => window.speechSynthesis?.cancel(), []);
   useEffect(() => () => window.clearInterval(generationProgressTimer.current), []);
   const addFiles = (files) => {
-    const materials = [...files].map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size, type: file.type, blob: file, createdAt: new Date().toISOString() }));
-    onUpdate({ ...kit, materials: [...(kit.materials || []), ...materials] });
+    const materials = [...files].map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size, type: file.type, blob: file, role: "lecture", createdAt: new Date().toISOString() }));
+    onUpdate({ ...kit, materials: [...(kit.materials || []), ...materials], guide: null, guideVariants: {}, sourceDocuments: [] });
   };
   const generate = async () => {
     setGenerating(true);
@@ -136,38 +227,72 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
     try {
       const materials = kit.materials || [];
       let completedMaterials = 0;
-      const sourceText = await Promise.all(materials.map(async (material) => {
+      const sourceDocuments = await Promise.all(materials.map(async (material) => {
         try {
-          return await extractMaterialText(material);
+          return await extractMaterial(material);
         } finally {
           completedMaterials += 1;
-          setGuideProgress(Math.round((completedMaterials / materials.length) * 20));
+          setGuideProgress(materials.length ? Math.round((completedMaterials / materials.length) * 20) : 0);
         }
       }));
+      const sourceText = sourceDocuments.flatMap((document) => document.segments.map((segment) => segment.text)).filter(Boolean).join("\n\n");
+      if (!sourceText.trim()) {
+        const limitations = sourceDocuments.flatMap((document) => document.limitations);
+        throw new Error(limitations[0] || "No readable text was found in the uploaded materials.");
+      }
       setGuideProgress(20);
       setGuideProgressStage("generating");
       window.clearInterval(generationProgressTimer.current);
       generationProgressTimer.current = window.setInterval(() => {
         setGuideProgress((progress) => Math.min(90, progress + 1));
       }, 2000);
-      const response = await fetch(apiUrl("/api/study-guide"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: kit.title, difficulty: kit.difficulty, materials, sourceText: sourceText.filter(Boolean).join("\n\n") })
-      });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.error || "Study guide generation failed.");
+      const selectedMode = kit.noteMode || "comprehensive";
+      const modesToGenerate = selectedMode === "all" ? allNoteModes : [selectedMode];
+      setActiveGuideMode(selectedMode === "all" ? "comprehensive" : selectedMode);
+      const guideVariants = { ...(kit.guideVariants || {}) };
+      for (let index = 0; index < modesToGenerate.length; index += 1) {
+        const mode = modesToGenerate[index];
+        const response = await fetch(apiUrl("/api/study-guide"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: kit.title,
+            difficulty: kit.difficulty,
+            academic: kit.academic || {},
+            mode,
+            sourceText,
+            sourceDocuments,
+            materials: materials.map(({ id, name, role }) => ({ id, name, role })),
+          }),
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.error || "Study guide generation failed.");
+        }
+        const result = await response.json();
+        guideVariants[mode] = result.guide;
+        setGuideProgress(20 + Math.round(((index + 1) / modesToGenerate.length) * 70));
       }
-      const result = await response.json();
       window.clearInterval(generationProgressTimer.current);
       setGuideProgressStage("saving");
       setGuideProgress(96);
-      await onUpdate({ ...kit, progress: 25, guide: result.guide });
+      await onUpdate({
+        ...kit,
+        progress: 25,
+        guide: guideVariants[selectedMode === "all" ? "comprehensive" : selectedMode],
+        guideVariants,
+        sourceDocuments: sourceDocuments.map(({ id, name, role, segments, limitations }) => ({
+          id,
+          name,
+          role,
+          segments: segments.map(({ sourceId, location }) => ({ sourceId, location })),
+          limitations,
+        })),
+      });
       setGuideProgress(100);
     } catch (error) {
       console.error("Study guide generation failed:", error);
-      setGuideError("We couldn't generate your study notes. Please try again.");
+      setGuideError(error.message || "We couldn't generate your study notes. Please try again.");
     } finally {
       window.clearInterval(generationProgressTimer.current);
       generationProgressTimer.current = null;
@@ -176,26 +301,56 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
   };
   const removeMaterial = async (material) => {
     if (!window.confirm(`Delete "${material.name}" from this study kit?`)) return;
-    await onUpdate({ ...kit, guide: null, materials: kit.materials.filter((item) => item.id !== material.id) });
+    await onUpdate({
+      ...kit,
+      guide: null,
+      guideVariants: {},
+      sourceDocuments: [],
+      materials: kit.materials.filter((item) => item.id !== material.id),
+    });
+  };
+  const setMaterialRole = async (material, role) => {
+    const materials = (kit.materials || []).map((item) => (
+      item.id === material.id ? { ...item, role } : item
+    ));
+    await onUpdate({ ...kit, materials, guide: null, guideVariants: {}, sourceDocuments: [] });
   };
   const addPastedText = async () => {
     if (!pastedText.trim()) return;
     const blob = new Blob([pastedText.trim()], { type: "text/plain" });
-    const material = { id: crypto.randomUUID(), name: `Pasted notes ${new Date().toLocaleDateString()}.txt`, size: blob.size, type: "text/plain", blob, createdAt: new Date().toISOString() };
-    await onUpdate({ ...kit, guide: null, materials: [...(kit.materials || []), material] });
+    const material = { id: crypto.randomUUID(), name: `Pasted notes ${new Date().toLocaleDateString()}.txt`, size: blob.size, type: "text/plain", blob, role: "lecture", createdAt: new Date().toISOString() };
+    await onUpdate({
+      ...kit,
+      guide: null,
+      guideVariants: {},
+      sourceDocuments: [],
+      materials: [...(kit.materials || []), material],
+    });
     setPastedText("");
     setPasteOpen(false);
   };
   const copyNotes = async () => {
-    const guide = kit.guide;
+    const guide = displayedGuide || kit.guide;
     const notes = [
       guide.title,
+      guide.introduction,
       guide.overview,
+      ...(guide.learningObjectives || []).map((objective) => `Learning objective: ${objective}`),
       ...(guide.sections || []).flatMap((section) => [
         section.heading,
         section.content,
-        ...(section.points || [])
-      ])
+        ...(section.points || []),
+        ...(section.keyTerms || []).flatMap((term) => [`${term.term}: ${term.meaning}`]),
+      ]),
+      ...(guide.classificationTables || []).flatMap((table) => [
+        table.title,
+        ...(table.rows || []).map((row) => row.join(" | ")),
+      ]),
+      ...(guide.clinicalCorrelations || []).flatMap((item) => [item.title, item.explanation]),
+      ...(guide.mustUnderstand || []).flatMap((item) => [`Must understand: ${item.concept}`, item.reason]),
+      ...(guide.examinationFocus?.items || []).flatMap((item) => [`Examination focus: ${item.concept}`, item.reason]),
+      ...(guide.revisionSummary || []),
+      ...(guide.references || []).map((reference) => `${reference.name} (${reference.role})`),
     ].filter(Boolean).join("\n\n");
     await navigator.clipboard.writeText(notes);
     setCopied(true);
@@ -208,7 +363,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
       setReadingAloud(false);
       return;
     }
-    const guide = kit.guide;
+    const guide = displayedGuide || kit.guide;
     const content = [
       guide.title,
       guide.overview,
@@ -229,7 +384,11 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
   };
   const saveGuideEdit = async () => {
     try {
-      await onUpdate({ ...kit, guide: guideDraft });
+      await onUpdate({
+        ...kit,
+        guide: guideDraft,
+        guideVariants: { ...(kit.guideVariants || {}), [activeGuideMode]: guideDraft },
+      });
       setEditingGuide(false);
       setGuideDraft(null);
       setGuideSaveError("");
@@ -239,7 +398,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
     }
   };
   const downloadGuide = async () => {
-    const guide = kit.guide;
+    const guide = displayedGuide || kit.guide;
     const { jsPDF } = await import("jspdf");
     const pdf = new jsPDF({ format: "a4", unit: "pt" });
     const pageWidth = pdf.internal.pageSize.getWidth();
@@ -248,6 +407,40 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
     const contentWidth = pageWidth - margin * 2;
     let y = margin;
     const plainText = (value) => String(value ?? "").replace(/\*\*(.+?)\*\*/g, "$1");
+    const sourceLocations = new Map(
+      (kit.sourceDocuments || []).flatMap((source) => (source.segments || []).map((segment) => [
+        segment.sourceId,
+        `${source.name} · ${segment.location || "Document"}`,
+      ])),
+    );
+    const sourceLocationsByMaterial = new Map(
+      (kit.sourceDocuments || []).map((source) => [
+        source.id,
+        [...new Set((source.segments || []).map((segment) => segment.location).filter(Boolean))]
+          .map((location) => `${source.name} · ${location}`)
+          .join(", "),
+      ]),
+    );
+    const sourceLocationsBySegment = new Map(
+      (kit.sourceDocuments || []).flatMap((source) => (source.segments || []).map((segment) => [
+        segment.sourceId,
+        segment.location || "Document",
+      ])),
+    );
+    const writeCitations = (references) => {
+      if (!references?.length) return;
+      const labels = references.map((reference) => (
+        sourceLocations.get(reference.sourceId)
+        || [reference.sourceId, reference.location].filter(Boolean).join(" · ")
+      ));
+      writeText(`Sources: ${[...new Set(labels)].join("; ")}`, { size: 9, color: [124, 58, 237], gap: 5 });
+    };
+    const writeList = (heading, values) => {
+      if (!values?.length) return;
+      writeText(heading, { size: 17, bold: true, color: [35, 29, 65], gap: 7 });
+      values.forEach((value) => writeText(`- ${typeof value === "string" ? value : value.concept || value.title || value.term || ""}${typeof value === "object" && value.reason ? `: ${value.reason}` : ""}`, { size: 11, indent: 10, gap: 4 }));
+      y += 8;
+    };
     const ensureSpace = (height) => {
       if (y + height > pageHeight - margin) {
         pdf.addPage();
@@ -270,15 +463,57 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
       y += gap;
     };
     writeText(guide.title || kit.title, { size: 25, bold: true, color: [35, 29, 65], gap: 8 });
+    const courseLine = [kit.academic?.courseCode, kit.academic?.course, kit.academic?.level].filter(Boolean).join(" · ");
+    if (courseLine) writeText(courseLine, { size: 10, bold: true, color: [124, 58, 237], gap: 8 });
     writeText(`${guide.difficulty || kit.difficulty} study guide`, { size: 10, bold: true, color: [124, 58, 237], gap: 18 });
+    if (guide.introduction) writeText(guide.introduction, { size: 13, bold: true, gap: 12 });
     if (guide.overview) writeText(guide.overview, { size: 12, color: [80, 91, 115], gap: 18 });
+    writeList("Learning objectives", guide.learningObjectives);
+    writeList("Must understand", guide.mustUnderstand);
+    writeList("Examination focus", guide.examinationFocus?.items);
     for (const section of guide.sections || []) {
       writeText(section.heading, { size: 17, bold: true, color: [35, 29, 65], gap: 7 });
       if (section.content) writeText(section.content, { size: 11 });
       for (const point of section.points || []) {
         writeText(`- ${point}`, { size: 11, indent: 10, gap: 4 });
       }
+      for (const term of section.keyTerms || []) {
+        writeText(`${term.term}: ${term.meaning}`, { size: 10, indent: 10, gap: 4 });
+      }
+      writeCitations(section.sourceRefs);
       y += 10;
+    }
+    for (const table of guide.classificationTables || []) {
+      writeText(table.title, { size: 15, bold: true, color: [35, 29, 65] });
+      if (table.columns?.length) writeText(table.columns.join(" | "), { size: 10, bold: true });
+      (table.rows || []).forEach((row) => writeText(row.join(" | "), { size: 10 }));
+      writeCitations(table.sourceRefs);
+    }
+    for (const item of guide.clinicalCorrelations || []) {
+      writeText(item.title, { size: 15, bold: true, color: [35, 29, 65] });
+      writeText(item.explanation, { size: 11 });
+      writeCitations(item.sourceRefs);
+    }
+    writeList("Revision summary", guide.revisionSummary);
+    if (guide.reconciliation?.disagreements?.length) {
+      writeText("Source disagreements", { size: 17, bold: true });
+      guide.reconciliation.disagreements.forEach((item) => {
+        writeText(`${item.issue}: Lecture: ${item.lectureClaim} Reference: ${item.referenceClaim}`, { size: 11 });
+        writeCitations(item.sourceRefs);
+      });
+    }
+    if (guide.extractionLimitations?.length || guide.limitations?.length) {
+      writeList("Source limitations", [...(guide.extractionLimitations || []), ...(guide.limitations || [])]);
+    }
+    if (guide.references?.length) {
+      writeText("References", { size: 17, bold: true });
+      guide.references.forEach((reference) => {
+        const sourcePages = reference.locations?.length
+          ? reference.locations.join(", ")
+          : sourceLocationsByMaterial.get(reference.sourceId)
+            || sourceLocationsBySegment.get(reference.sourceId);
+        writeText(`${reference.name || reference.sourceId}${reference.role ? ` · ${reference.role}` : ""}${sourcePages ? ` · ${sourcePages}` : ""}`, { size: 10 });
+      });
     }
     const pageCount = pdf.internal.getNumberOfPages();
     for (let page = 1; page <= pageCount; page += 1) {
@@ -297,11 +532,54 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
 
   const tabs = [["guide", BookOpen, "Study guide"], ["materials", FolderOpen, "Materials"], ["flashcards", RotateCcw, "Flashcards"], ["smart", Sparkles, "Smart study"], ["test", CircleHelp, "Test"]];
   const hasMaterials = (kit.materials || []).length > 0;
+  const academicPath = [
+    kit.academic?.institution,
+    kit.academic?.academicSession,
+    kit.academic?.level,
+    kit.academic?.semester,
+    [kit.academic?.courseCode, kit.academic?.course].filter(Boolean).join(" · "),
+  ].filter(Boolean);
+  const availableGuideModes = Object.keys(kit.guideVariants || {}).filter((mode) => noteModes[mode]);
+  const displayedGuide = kit.guideVariants?.[activeGuideMode] || (!kit.guideVariants ? kit.guide : null);
   const activityScore = Math.min(100, (kit.progress || 0) + (kit.guide ? 25 : 0) + (hasMaterials ? 15 : 0));
-  return <AppShell page="kits" onNavigate={onNavigate}><div className="study-page"><button className="back-link kit-back" onClick={() => onNavigate("dashboard")}><ArrowLeft size={16} /> All kits</button><header className="kit-heading"><div><p className="eyebrow">{kit.difficulty} study kit</p><h1>{kit.title}</h1></div><div className="kit-progress" aria-label={`${activityScore}% activity, performance, and consistency score`}><span>{activityScore}% study progress</span><div><i style={{ width: `${activityScore}%` }} /></div></div></header><nav className="study-tabs">{tabs.map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={18} /><span>{label}</span></button>)}</nav>
-    {tab === "materials" && <section className="tab-panel"><div className="section-title"><div><p className="eyebrow">SOURCE LIBRARY</p><h2>Materials</h2></div><span>{kit.materials?.length || 0} files</span></div><div className="upload-actions"><button className="upload-zone" onClick={() => input.current.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); addFiles(event.dataTransfer.files); }}><input ref={input} type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.csv,.rtf" onChange={(event) => addFiles(event.target.files)} /><UploadCloud /><strong>Upload study materials</strong><span>PDF, Word, PowerPoint, text, Markdown, CSV, and RTF</span></button><button className="paste-source" onClick={() => setPasteOpen(true)}><FileText /><strong>Paste text</strong><span>Add copied notes directly</span></button></div>{pasteOpen && <div className="paste-panel"><label><span>Paste class notes or copied text</span><textarea autoFocus value={pastedText} onChange={(event) => setPastedText(event.target.value)} placeholder="Paste your study notes here..." /></label><div><button className="secondary-button" onClick={() => setPasteOpen(false)}>Cancel</button><button className="primary-button" disabled={!pastedText.trim()} onClick={addPastedText}>Add notes</button></div></div>}<div className="material-list">{kit.materials?.map((file) => <div key={file.id}><div className="file-icon"><FileText size={19} /></div><span><strong>{file.name}</strong><small>{Math.max(1, Math.round(file.size / 1024))} KB</small></span><button className="delete-material" aria-label={`Delete ${file.name}`} onClick={() => removeMaterial(file)}><Trash2 size={17} /></button></div>)}</div></section>}
+  return <AppShell page="kits" onNavigate={onNavigate}><div className="study-page"><button className="back-link kit-back" onClick={() => onNavigate("dashboard")}><ArrowLeft size={16} /> All kits</button><header className="kit-heading"><div><p className="eyebrow">{kit.difficulty} study topic</p><h1>{kit.title}</h1>{academicPath.length > 0 && <p className="academic-breadcrumb">{academicPath.join(" · ")}</p>}<button className="academic-edit-toggle" onClick={() => setEditingAcademic((value) => !value)}>{editingAcademic ? "Close course details" : "Edit academic organization"}</button></div><div className="kit-progress" aria-label={`${activityScore}% activity, performance, and consistency score`}><span>{activityScore}% study progress</span><div><i style={{ width: `${activityScore}%` }} /></div></div></header>
+    {editingAcademic && <AcademicDetailsEditor academic={kit.academic || {}} onCancel={() => setEditingAcademic(false)} onSave={async (academic) => { await onUpdate({ ...kit, academic }); setEditingAcademic(false); }} />}
+    <nav className="study-tabs">{tabs.map(([id, Icon, label]) => <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon size={18} /><span>{label}</span></button>)}</nav>
+    {tab === "materials" && <section className="tab-panel"><div className="section-title"><div><p className="eyebrow">SOURCE LIBRARY</p><h2>Materials</h2></div><span>{kit.materials?.length || 0} files</span></div><div className="upload-actions"><button className="upload-zone" onClick={() => input.current.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); addFiles(event.dataTransfer.files); }}><input ref={input} type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,.csv,.rtf,.png,.jpg,.jpeg,.webp,.gif,.bmp" onChange={(event) => addFiles(event.target.files)} /><UploadCloud /><strong>Upload study materials</strong><span>PDF, Word, PowerPoint, text, Markdown, CSV, RTF, and images</span></button><button className="paste-source" onClick={() => setPasteOpen(true)}><FileText /><strong>Paste text</strong><span>Add copied notes directly</span></button></div>{pasteOpen && <div className="paste-panel"><label><span>Paste class notes or copied text</span><textarea autoFocus value={pastedText} onChange={(event) => setPastedText(event.target.value)} placeholder="Paste your study notes here..." /></label><div><button className="secondary-button" onClick={() => setPasteOpen(false)}>Cancel</button><button className="primary-button" disabled={!pastedText.trim()} onClick={addPastedText}>Add notes</button></div></div>}<div className="material-list">{kit.materials?.map((file) => <div key={file.id}><div className="file-icon"><FileText size={19} /></div><span className="material-details"><strong>{file.name}</strong><small>{Math.max(1, Math.round(file.size / 1024))} KB</small><label>Source type<select value={file.role || "lecture"} onChange={(event) => setMaterialRole(file, event.target.value)}><option value="lecture">Lecturer material</option><option value="textbook">Textbook / reference</option><option value="student-notes">My notes</option><option value="exam">Past exam / exam guide</option><option value="other">Other source</option></select></label></span><button className="delete-material" aria-label={`Delete ${file.name}`} onClick={() => removeMaterial(file)}><Trash2 size={17} /></button></div>)}</div><p className="source-limitations-note">Text from selectable PDF pages and PowerPoint slides is cited by page or slide. Scanned pages, image-only content, and diagrams are not interpreted yet; add a text description when they matter.</p></section>}
     {tab === "guide" && (
       <section className="tab-panel guide-panel">
+        <div className="note-mode-toolbar">
+          <label>
+            Note style
+            <select
+              value={kit.noteMode || "comprehensive"}
+              onChange={(event) => {
+                const noteMode = event.target.value;
+                setActiveGuideMode(noteMode === "all" ? "comprehensive" : noteMode);
+                void onUpdate({ ...kit, noteMode });
+              }}
+            >
+              <option value="comprehensive">Comprehensive notes</option>
+              <option value="understanding">Help me understand</option>
+              <option value="examination">Examination preparation</option>
+              <option value="all">Generate all three styles</option>
+            </select>
+          </label>
+          {availableGuideModes.length > 1 && (
+            <div className="note-variant-switch" aria-label="Generated note styles">
+              {availableGuideModes.map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  className={activeGuideMode === mode ? "selected" : ""}
+                  onClick={() => setActiveGuideMode(mode)}
+                >
+                  {noteModes[mode]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         {!hasMaterials ? (
           <div className="generate-state guide-empty-card">
             <div><FolderOpen /></div>
@@ -314,7 +592,7 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
             progress={guideProgress}
             progressNote={guideProgressStage === "generating" ? "Estimated progress" : guideProgressStage === "reading" ? "Reading materials" : "Almost done"}
           />
-        ) : kit.guide ? (
+        ) : displayedGuide ? (
           <div>
             <div className="guide-actions">
               {editingGuide ? (
@@ -336,15 +614,15 @@ export default function StudyKit({ kit, onNavigate, onUpdate }) {
             {!isOnline && !editingGuide && <p className="offline-feature-note">Your saved guide and flashcards are available offline. Generation needs internet.</p>}
             {editingGuide
               ? <GuideEditor guide={guideDraft} onChange={setGuideDraft} />
-              : <StudyNotes guide={kit.guide} />}
+              : <StudyNotes guide={displayedGuide} academic={kit.academic} sources={kit.sourceDocuments || []} />}
           </div>
         ) : (
           <div className="generate-state guide-empty-card">
             <div><Sparkles /></div>
             {guideError && <p className="guide-error" role="alert">{guideError}</p>}
-            <p>Generate a study guide from your uploaded materials</p>
+            <p>{kit.guide ? `Generate ${noteModes[activeGuideMode]?.toLowerCase() || "study notes"} from your uploaded materials` : "Generate a study guide from your uploaded materials"}</p>
             <button className="primary-button" disabled={generating || !isOnline} onClick={generate}>
-              {!isOnline ? "Connect to generate" : guideError ? "Retry" : "Generate study guide"}
+              {!isOnline ? "Connect to generate" : guideError ? "Retry" : kit.guide ? `Generate ${noteModes[activeGuideMode] || "notes"}` : "Generate study guide"}
             </button>
             {!isOnline && <p className="offline-feature-note">Guide generation needs an internet connection.</p>}
           </div>
@@ -382,8 +660,16 @@ function GuideEditor({ guide, onChange }) {
         <input value={guide.title || ""} onChange={(event) => onChange({ ...guide, title: event.target.value })} />
       </label>
       <label>
+        Introduction
+        <textarea value={guide.introduction || ""} onChange={(event) => onChange({ ...guide, introduction: event.target.value })} />
+      </label>
+      <label>
         Summary
         <textarea value={guide.overview || ""} onChange={(event) => onChange({ ...guide, overview: event.target.value })} />
+      </label>
+      <label>
+        Learning objectives <span className="guide-editor-hint">One objective per line</span>
+        <textarea value={(guide.learningObjectives || []).join("\n")} onChange={(event) => onChange({ ...guide, learningObjectives: event.target.value.split("\n").filter((item) => item.trim()) })} />
       </label>
       {(guide.sections || []).map((section, sectionIndex) => (
         <section className="guide-editor-section" key={sectionIndex}>
@@ -404,8 +690,62 @@ function GuideEditor({ guide, onChange }) {
           </label>
         </section>
       ))}
+      <label>
+        Revision summary <span className="guide-editor-hint">One revision point per line</span>
+        <textarea value={(guide.revisionSummary || []).join("\n")} onChange={(event) => onChange({ ...guide, revisionSummary: event.target.value.split("\n").filter((item) => item.trim()) })} />
+      </label>
       <button type="button" className="secondary-button" onClick={addSection}>Add section</button>
     </div>
+  );
+}
+
+function AcademicDetailsEditor({ academic, onCancel, onSave }) {
+  const [draft, setDraft] = useState({
+    institution: academic.institution || "",
+    academicSession: academic.academicSession || "",
+    level: academic.level || "",
+    semester: academic.semester || "",
+    courseCode: academic.courseCode || "",
+    course: academic.course || "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const fields = [
+    ["institution", "University / institution"],
+    ["academicSession", "Academic session"],
+    ["level", "Level"],
+    ["semester", "Semester"],
+    ["courseCode", "Course code"],
+    ["course", "Course / subject area"],
+  ];
+  const save = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(Object.fromEntries(
+        Object.entries(draft).map(([key, value]) => [key, value.trim()]),
+      ));
+    } catch (saveError) {
+      console.error("Academic organization could not be saved:", saveError);
+      setError("Course details could not be saved. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="academic-details-editor" onSubmit={save}>
+      <div className="academic-field-grid">
+        {fields.map(([name, label]) => (
+          <label key={name}>
+            {label}
+            <input value={draft[name]} onChange={(event) => setDraft((current) => ({ ...current, [name]: event.target.value }))} />
+          </label>
+        ))}
+      </div>
+      {error && <p className="guide-error" role="alert">{error}</p>}
+      <div><button type="button" className="secondary-button" onClick={onCancel} disabled={saving}>Cancel</button><button type="submit" className="primary-button" disabled={saving}>{saving ? "Saving..." : "Save course details"}</button></div>
+    </form>
   );
 }
 
@@ -750,6 +1090,9 @@ function SmartPractice({ kit, onUpdate, isOnline }) {
       <div className="practice-card">
         <span className="eyebrow">QUESTION {questionIndex + 1} {usingSavedQuestions ? `· SAVED RESERVE (${savedQuestions.length}/50)` : ""}</span>
         <h2>{question.prompt}</h2>
+        {getQuestionSourceLabels(question, kit.sourceDocuments).length > 0 && (
+          <p className="question-source-reference">Source: {getQuestionSourceLabels(question, kit.sourceDocuments).join("; ")}</p>
+        )}
         {answer !== null && (
           <div
             className={`answer-feedback ${answer === question.answer ? "correct" : "wrong"}`}
@@ -915,7 +1258,7 @@ function TestView({ kit, onUpdate, isOnline }) {
   };
   if (!kit.guide) return <section className="tab-panel generate-state"><div><Sparkles /></div><p className="eyebrow">TEST</p><h2>Generate your study guide first</h2><p>Tests are created from the summary of your uploaded class notes.</p></section>;
   if (reviewAttempt) return <section className="tab-panel test-started">
-    <TestReview attempt={reviewAttempt} onBack={() => setReviewAttempt(null)} onCreateAnother={() => setReviewAttempt(null)} />
+    <TestReview attempt={reviewAttempt} sources={kit.sourceDocuments || []} onBack={() => setReviewAttempt(null)} onCreateAnother={() => setReviewAttempt(null)} />
   </section>;
   if (started && questionIndex >= testQuestions.length) return null;
   return started ? <section className="tab-panel test-started">
@@ -924,6 +1267,9 @@ function TestView({ kit, onUpdate, isOnline }) {
     <div className="test-question">
       <span>QUESTION {questionIndex + 1} OF {testQuestions.length}</span>
       <h3>{testQuestions[questionIndex]?.prompt}</h3>
+      {getQuestionSourceLabels(testQuestions[questionIndex] || {}, kit.sourceDocuments).length > 0 && (
+        <p className="question-source-reference">Source: {getQuestionSourceLabels(testQuestions[questionIndex], kit.sourceDocuments).join("; ")}</p>
+      )}
       {config.type === "MCQ" ? <div className="test-answer-options">{options.map((answer, index) => {
         return <button type="button" key={answer} className={selected === index ? "selected" : ""} aria-pressed={selected === index} onClick={() => setSelected(index)}><i>{String.fromCharCode(65 + index)}</i>{answer}</button>;
       })}</div> : <textarea placeholder="Write your answer..." value={typeof selected === "string" ? selected : ""} onChange={(event) => setSelected(event.target.value)} />}
@@ -950,7 +1296,7 @@ function TestHistory({ history, onSelect }) {
   </section>;
 }
 
-function TestReview({ attempt, onBack, onCreateAnother }) {
+function TestReview({ attempt, sources = [], onBack, onCreateAnother }) {
   const questions = attempt.questions || [];
   const answers = attempt.answers || [];
   const percentage = attempt.score === null ? null : Math.round((attempt.score / questions.length) * 100);
@@ -971,6 +1317,9 @@ function TestReview({ attempt, onBack, onCreateAnother }) {
         return <article className="test-review-question" key={`${attempt.id}-${index}`}>
           <span className="eyebrow">QUESTION {index + 1}</span>
           <h3>{question.prompt}</h3>
+          {getQuestionSourceLabels(question, sources).length > 0 && (
+            <p className="question-source-reference">Source: {getQuestionSourceLabels(question, sources).join("; ")}</p>
+          )}
           {attempt.type === "MCQ" ? <div className="test-review-answers">
             {question.options?.map((option, optionIndex) => {
               const isCorrect = optionIndex === question.answer;

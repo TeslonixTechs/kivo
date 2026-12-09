@@ -2,3 +2,6 @@ node_modules/
 backend/data/
 dist/
 .env
+ai_engine/.venv/
+ai_engine/**/__pycache__/
+ai_engine/checkpoints/

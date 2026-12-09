@@ -7,17 +7,26 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 import torch
+from dotenv import load_dotenv
 
 from kivo_ai.model import TinyGPT
 from kivo_ai.tokenizer import BytePairTokenizer, CharacterTokenizer
 
-from kivo_ai.educational import build_questions, build_study_guide, evaluate_answer
+from kivo_ai.educational import evaluate_answer
+from kivo_ai.generation import (
+    OllamaError,
+    generate_questions,
+    generate_study_guide,
+    ollama_status,
+)
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
 app = FastAPI(
     title="Kivo AI Educational Engine",
     version="0.1.0",
-    description="Source-aware extractive study guides and question generation for Kivo.",
+    description="Local Ollama-powered source-aware study guides and questions for Kivo.",
 )
 
 
@@ -59,9 +68,11 @@ class ModelGenerateRequest(BaseModel):
 @app.get("/v1/health")
 def health() -> dict:
     checkpoint = Path(__file__).resolve().parents[1] / "checkpoints" / "kivo-0.pt"
+    model_status = ollama_status()
     return {
-        "ok": True,
-        "engine": "kivo-educational",
+        "ok": model_status["available"] and model_status["modelAvailable"],
+        "engine": "kivo-ollama",
+        "ollama": model_status,
         "model_checkpoint_available": checkpoint.is_file(),
         "instruction_checkpoint_available": (
             (checkpoint.parent / "kivo-instruct.pt").is_file()
@@ -72,17 +83,19 @@ def health() -> dict:
 @app.post("/v1/study-guide")
 def study_guide(request: StudyGuideRequest) -> dict:
     try:
-        guide = build_study_guide(
-            request.source,
+        guide = generate_study_guide(
             title=request.title,
             difficulty=request.difficulty,
-            source_documents=request.source_documents,
-            academic=request.academic,
             mode=request.mode,
+            academic=request.academic,
+            source=request.source,
+            source_documents=request.source_documents,
         )
         return {"provider": "kivo", "guide": guide}
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except OllamaError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
 
 @app.post("/v1/analyze")
@@ -93,16 +106,19 @@ def analyze(request: StudyGuideRequest) -> dict:
 @app.post("/v1/questions")
 def questions(request: QuestionRequest) -> dict:
     try:
-        return build_questions(
-            request.source,
+        return generate_questions(
             title=request.title,
             difficulty=request.difficulty,
             question_type=request.type,
             count=request.count,
+            source=request.source,
             source_sections=request.source_sections,
+            source_documents=request.source_documents,
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    except OllamaError as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error)) from error
 
 
 @app.post("/v1/evaluate-answer")

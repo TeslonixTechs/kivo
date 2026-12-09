@@ -1,8 +1,10 @@
 # Kivo AI learning prototype
 
 This is the Python educational service used by Kivo's Node/Express API for
-study-guide and question requests. Its experimental GPT model remains separate
-from those requests because it is not capable enough for educational use.
+study-guide and question requests. It uses a locally hosted Ollama instruction
+model to generate explanations and practice questions. The experimental GPT
+checkpoint remains separate because it is not capable enough for educational
+use.
 
 ## What is included
 
@@ -29,6 +31,18 @@ py -3.14 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
+
+Install Ollama for Windows, start it, and download the default model:
+
+```powershell
+ollama pull qwen2.5:3b-instruct
+Copy-Item .env.example .env
+```
+
+`OLLAMA_MODEL` and related settings can be changed in `ai_engine\.env`. The
+model runs locally; source material is not sent to an external model provider.
+The default 3B model is intended for machines with limited memory. Close other
+memory-heavy apps if generation runs out of memory.
 
 Use a Python release supported by the installed PyTorch build if you are not
 using Python 3.14. CUDA is optional; the scripts select it when PyTorch reports
@@ -92,13 +106,16 @@ Health check:
 curl http://127.0.0.1:8000/v1/health
 ```
 
-The API provides source-aware study-guide, MCQ/theory-question, and
-answer-evaluation endpoints. Study guides preserve provided source IDs,
-locations, and source roles. Generation is currently extractive: it organizes
-the learner's text and does not create novel explanations or independently
-fact-check claims. Automatic contradiction detection, OCR, and diagram
+The API provides locally generated source-aware study guides, MCQ/theory
+questions, and answer evaluation. Study guides preserve and validate provided
+source IDs, locations, and source roles. Generated explanations are not
+independently fact-checked; automatic contradiction detection, OCR, and diagram
 understanding are not implemented. The experimental GPT checkpoint is not
 used for study content; it is not yet a capable or evaluated instruction model.
+
+The API health check reports the Ollama model state. Generation returns an
+explicit service error when Ollama or the configured model is unavailable; it
+does not silently fall back to extractive output or Gemini.
 
 To select it from the Kivo Node backend, use:
 
@@ -107,9 +124,10 @@ AI_PROVIDER=kivo
 KIVO_AI_URL=http://127.0.0.1:8000
 ```
 
-Kivo is the backend's default provider. From the repository root, `npm run dev`
-starts the frontend, Node API, and this Python service together after installing
-the Python dependencies.
+To use Kivo instead of the default Gemini provider, set `AI_PROVIDER=kivo` in
+`backend/.env` and run `npm run dev:kivo` from the repository root. This starts
+the frontend, Node API, and Python service together after installing the Python
+dependencies and pulling the configured Ollama model.
 
 ## Instruction fine-tuning
 
@@ -153,5 +171,5 @@ This is a mechanics demo, not a capable language model or educational assistant.
 The tiny corpus will cause overfitting and incoherent output. Larger legally
 reviewed datasets, evaluation, instruction tuning, document understanding, and
 student-answer assessment are future research stages, not implemented features.
-The Kivo educational service is integrated, but training a useful language model
-and replacing extractive generation remain future work.
+Ollama provides generation while the team develops and evaluates its own
+instruction-tuned Kivo model.

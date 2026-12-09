@@ -100,6 +100,7 @@ def _source_segments(source: str, source_documents: list[dict] | None) -> list[d
                 continue
             segments.append({
                 "sourceId": str(segment.get("sourceId") or document.get("id") or "S1"),
+                "documentId": str(document.get("id") or document.get("name") or "S1"),
                 "name": str(document.get("name") or "Uploaded material"),
                 "role": str(document.get("role") or "other"),
                 "location": str(segment.get("location") or "Document"),
@@ -111,6 +112,7 @@ def _source_segments(source: str, source_documents: list[dict] | None) -> list[d
     return [
         {
             "sourceId": "S1",
+            "documentId": "S1",
             "name": "Uploaded material",
             "role": "lecture",
             "location": location,
@@ -167,8 +169,8 @@ def build_study_guide(
 
     references_by_id: dict[str, dict] = {}
     for segment in segments:
-        reference = references_by_id.setdefault(segment["sourceId"], {
-            "sourceId": segment["sourceId"],
+        reference = references_by_id.setdefault(segment["documentId"], {
+            "sourceId": segment["documentId"],
             "name": segment["name"],
             "role": segment["role"],
             "locations": [],

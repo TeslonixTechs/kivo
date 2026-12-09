@@ -1,44 +1,134 @@
 import materialAdherenceInstructions from "./materialAdherence.js";
 
-const detailInstructions = {
-  beginner: "Use plain language and explain foundational ideas step by step. Keep each section concise, define unfamiliar terms clearly, and include simple examples only when supported by the source.",
-  intermediate: "Give clear explanations with enough context to understand each important idea. Define technical terms and connect related concepts without unnecessary detail.",
-  advanced: "Give thorough explanations of mechanisms, relationships, and implications in the source. Preserve important nuance and define specialized terminology.",
-  expert: "Give the most comprehensive treatment supported by the source, including technical detail, assumptions, relationships, and subtle distinctions. Define specialized terminology precisely.",
+const modes = {
+  comprehensive: "Create academically complete, detailed notes. Preserve definitions, mechanisms, classifications, relationships, exceptions, and source-supported applications.",
+  understanding: "Teach step by step in accessible language. Define technical terms, explain prerequisites, and use an analogy only when it is accurate and clearly identified as an analogy; do not remove academic substance.",
+  examination: "Create focused revision notes and practice-oriented exam guidance. Mark a point high-yield only when it is explicitly emphasized in lecture material, appears in supplied past-exam material, or is foundational to concepts in the supplied sources. State the evidence basis; never imply knowledge of exam frequency without exam evidence.",
+};
+const modeLabels = {
+  comprehensive: "Comprehensive notes",
+  understanding: "Understanding notes",
+  examination: "Examination preparation notes",
 };
 
-export const buildStudyGuidePrompt = ({ title, difficulty, source }) => {
-  const detailInstruction = detailInstructions[String(difficulty).trim().toLowerCase()] || detailInstructions.intermediate;
-
-  return `You are a personal learning architect and intelligent tutor. Create a clear study guide from the supplied material for "${title}", for a learner at ${difficulty} level.
-
-Teach for understanding, reasoning, and practical competence, not memorisation alone. Start with foundational ideas and prerequisites, then progress through understanding, mechanisms, examples, and applications. Connect related ideas and introduce technical language only after explaining it simply. Adjust depth and pace to the learner's level.
-
-MATERIAL-BASED LEARNING AND SOURCE ADHERENCE:
-${materialAdherenceInstructions}
-
-${detailInstruction}
-
-Use only facts supported by the supplied material. Do not invent prerequisites, examples, applications, misconceptions, or details. When supported by the source, explain how and why a process works, give a practical example, connect the topic to related ideas, and clarify a common misconception. Order the topics from foundational to more advanced. Keep the guide focused and easy to scan: one short overview, clear topic headings, concise explanations, and a few key points per topic. Explain important terms naturally in context; do not add a separate vocabulary or review section. Include a small set of useful term-definition pairs with each topic for the separate flashcard tool.
-
-Return only valid JSON in this simple structure:
-{"title":"topic-based title","overview":"short guide overview","sections":[{"heading":"actual topic","content":"progressive, level-appropriate explanation","points":["important idea","supported example or application"],"keyTerms":[{"term":"important term","meaning":"concise source-based definition"}]}]}
-
-Use Markdown **bold** sparingly for important ideas. Do not use generic headings or include information absent from the source.
-
-Uploaded material:
-${source.slice(0, 120000)}`;
+const sourceBundle = ({ sourceDocuments = [], sourceText = "" }) => {
+  const segments = sourceDocuments.flatMap((document) => (
+    (document.segments || [])
+      .filter((segment) => segment.text?.trim())
+      .map((segment) => ({
+        sourceId: segment.sourceId,
+        name: document.name,
+        role: document.role || "other",
+        location: segment.location || "Document",
+        text: segment.text.trim(),
+      }))
+  ));
+  if (!segments.length && sourceText.trim()) {
+    segments.push({
+      sourceId: "S1",
+      name: "Uploaded material",
+      role: "lecture",
+      location: "Document",
+      text: sourceText.trim(),
+    });
+  }
+  const includedSegments = [];
+  const sourceBlocks = [];
+  let remaining = 120000;
+  for (const segment of segments) {
+    const header = `[SOURCE ${segment.sourceId} | ${segment.role} | ${segment.name} | ${segment.location}]\n`;
+    const availableText = Math.max(0, remaining - header.length - 2);
+    if (!availableText) break;
+    const included = { ...segment, text: segment.text.slice(0, availableText) };
+    includedSegments.push(included);
+    sourceBlocks.push(`${header}${included.text}`);
+    remaining -= header.length + included.text.length + 2;
+    if (included.text.length < segment.text.length) break;
+  }
+  return {
+    segments: includedSegments,
+    sourceTextForPrompt: sourceBlocks.join("\n\n"),
+  };
 };
 
-export const buildAnalyzePrompt = ({ title, difficulty, source }) => `You are a personal learning architect and intelligent tutor. Analyze the uploaded class material below and create a clear, detailed study guide for "${title}" at ${difficulty} level.
+const metadataText = (academic = {}) => [
+  academic.institution && `Institution: ${academic.institution}`,
+  academic.academicSession && `Academic session: ${academic.academicSession}`,
+  academic.level && `Student level: ${academic.level}`,
+  academic.semester && `Semester: ${academic.semester}`,
+  [academic.courseCode, academic.course].filter(Boolean).join(" · ")
+    && `Course: ${[academic.courseCode, academic.course].filter(Boolean).join(" · ")}`,
+].filter(Boolean).join("\n");
 
-MATERIAL-BASED LEARNING AND SOURCE ADHERENCE:
+const guideSchema = `{
+  "title":"specific topic title",
+  "introduction":"what the topic is and why it matters, using cited sources",
+  "overview":"concise orientation to the supplied material",
+  "learningObjectives":["observable objective supported by the material"],
+  "sections":[{
+    "heading":"specific subtopic",
+    "content":"detailed explanation",
+    "points":["important point"],
+    "keyTerms":[{"term":"source term","meaning":"definition supported by the source"}],
+    "sourceRefs":[{"sourceId":"exact source ID","location":"exact page, slide, or document location"}]
+  }],
+  "classificationTables":[{"title":"classification","columns":["Feature","Description"],"rows":[["Name","Source-based description"]],"sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}],
+  "clinicalCorrelations":[{"title":"source-supported clinical correlation","explanation":"explanation","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}],
+  "mustUnderstand":[{"concept":"foundational idea","reason":"why it is foundational","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}],
+  "examinationFocus":{"items":[{"concept":"supported focus","basis":"lecture-emphasis, past-exam, or foundational","reason":"evidence for the label","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}],"commonTraps":[{"trap":"misconception or trap explicitly supported by supplied sources","correction":"correction","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}]},
+  "markers":[{"type":"critical, high-yield, clinical, or extra","concept":"concept","basis":"lecture-emphasis, past-exam, foundational, or supplementary-source","reason":"why marker applies","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}],
+  "revisionSummary":["short revision statement"],
+  "reconciliation":{"lectureScope":["concept covered in lecture source"],"supplementaryDetails":["additional detail in textbook/reference sources"],"disagreements":[{"issue":"precise difference","lectureClaim":"what lecture source says","referenceClaim":"what other source says","sourceRefs":[{"sourceId":"exact source ID","location":"location"}]}]},
+  "references":[{"sourceId":"exact source ID","name":"source name","role":"source type","locations":["page, slide, or document"]}],
+  "limitations":["missing, unreadable, or unprocessed source content"]
+}`;
+
+export const buildStudyGuidePrompt = ({
+  title,
+  difficulty,
+  source,
+  sourceDocuments,
+  sourceText,
+  academic = {},
+  mode = "comprehensive",
+}) => {
+  const bundle = sourceBundle({ sourceDocuments, sourceText: sourceText || source || "" });
+  const selectedMode = modes[mode] || modes.comprehensive;
+  const selectedModeLabel = modeLabels[mode] || modeLabels.comprehensive;
+  const academicContext = metadataText(academic);
+  const unsupportedSources = (sourceDocuments || []).flatMap((document) => (
+    (document.limitations || []).map((limitation) => `${document.name}: ${limitation}`)
+  ));
+
+  return `You are a careful university lecturer and academic note-maker. Create ${selectedModeLabel}.
+${selectedMode}
+for "${title}" at ${difficulty} level.
+${academicContext}
+
+MATERIAL AND SOURCE RULES:
 ${materialAdherenceInstructions}
+- Uploaded lecture material defines the intended scope. Textbook/reference sources may add clearly labeled depth, but must not silently expand or replace lecture scope.
+- Reconcile sources: report disagreements explicitly with the competing source claims and citations. Never silently choose one.
+- Cite factual sections and tables using exact sourceId and location values from the supplied source blocks. Do not invent citations or page numbers.
+- Report source extraction limitations. Image-only diagrams, scanned pages, and unprocessed content have not been read; do not infer their contents.
+- Create clinical correlations only when the material supports them. Do not add medical advice.
+- A high-yield marker needs explicit lecture emphasis or supplied past-exam evidence. Otherwise label a concept foundational, not high-yield.
+- "Extra" means a detail found in a textbook/reference source but not the lecturer's source.
+- Do not force empty concepts into the note. Use empty arrays for unsupported sections.
 
-Organize the actual topics into a progressive, easy-to-follow sequence. Explain difficult ideas in smaller steps, preserve technical terms and examination-relevant details, and use examples or comparisons only when supported by the source. Do not use generic placeholder headings. Each section must be based on a real topic in the supplied material.
+Return only valid JSON with this shape:
+${guideSchema}
 
-Return only valid JSON in this exact shape:
-{"overview":"2-4 sentence summary of the uploaded material","sections":[{"heading":"actual topic from the source","content":"clear, complete, level-appropriate explanation using the source","points":["important source-based idea","supported example or application"],"keyTerms":[{"term":"important source term","meaning":"accurate student-friendly definition"}]}],"terms":[{"word":"term from the source","meaning":"clear student-friendly meaning"}]}
+The learning objectives should be measurable and derived from the source. Detailed sections should teach the material in logical order. Include classification tables only when the source provides a meaningful classification. Include must-understand concepts and examination focus only with an explicit reason and citations. In reconciliation, keep lecture scope separate from supplementary details. References must list only sources actually used.
 
-Uploaded material:
-${source.slice(0, 120000)}`;
+Extraction limitations:
+${unsupportedSources.length ? unsupportedSources.join("\n") : "No known extraction limitations."}
+
+Uploaded source blocks:
+${bundle.sourceTextForPrompt}`;
+};
+
+export const buildAnalyzePrompt = (options) => buildStudyGuidePrompt({
+  ...options,
+  mode: options.mode || "comprehensive",
+});

@@ -33,6 +33,7 @@ class EducationalEngineTests(unittest.TestCase):
             difficulty="Intermediate",
             source_documents=[
                 {
+                    "id": "lecture-source",
                     "name": "Lecture.pdf",
                     "role": "lecture",
                     "segments": [{
@@ -43,6 +44,7 @@ class EducationalEngineTests(unittest.TestCase):
                     "limitations": ["Scanned diagrams were not analyzed."],
                 },
                 {
+                    "id": "textbook-source",
                     "name": "Textbook.pdf",
                     "role": "textbook",
                     "segments": [{
@@ -61,8 +63,9 @@ class EducationalEngineTests(unittest.TestCase):
         )
         self.assertEqual(
             [reference["sourceId"] for reference in guide["references"]],
-            ["lecture-page-2", "textbook-page-9"],
+            ["lecture-source", "textbook-source"],
         )
+        self.assertEqual(guide["references"][0]["locations"], ["Page 2"])
         self.assertTrue(guide["reconciliation"]["lectureScope"])
         self.assertTrue(guide["reconciliation"]["supplementaryDetails"])
         self.assertIn(
