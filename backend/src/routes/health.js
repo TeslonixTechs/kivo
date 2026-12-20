@@ -11,7 +11,7 @@ router.get("/health", async (_req, res) => {
   }[activeProvider];
 
   if (activeProvider === "kivo") {
-    const baseUrl = String(process.env.KIVO_AI_URL || "http://localhost:8000").replace(/\/+$/, "");
+    const baseUrl = String(process.env.KIVO_AI_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2000);
     try {

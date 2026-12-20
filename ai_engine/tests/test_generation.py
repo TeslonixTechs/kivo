@@ -9,6 +9,7 @@ from kivo_ai.generation import (
     build_study_guide_prompt,
     _call_ollama,
     OllamaError,
+    OllamaResponseError,
     generate_questions,
     generate_study_guide,
 )
@@ -89,10 +90,46 @@ class LocalGenerationTests(unittest.TestCase):
             [{"sourceId": "lecture-file-page-4", "location": "Page 4"}],
         )
 
+    def test_quality_report_marks_uncited_content_and_removed_citations(self):
+        generated = {
+            "overview": "Mitochondria produce ATP.",
+            "sourceRefs": [{
+                "sourceId": "made-up-source",
+                "location": "Page 4",
+            }],
+            "sections": [{
+                "heading": "Mitochondria",
+                "content": "Mitochondria produce ATP.",
+                "sourceRefs": [],
+            }],
+        }
+        with patch("kivo_ai.generation._call_ollama", return_value=generated):
+            guide = generate_study_guide(
+                title="Cell biology",
+                difficulty="Beginner",
+                mode="comprehensive",
+                academic={},
+                source="Mitochondria produce ATP.",
+                source_documents=SOURCE_DOCUMENTS,
+            )
+
+        quality = guide["qualityReport"]
+        self.assertEqual(quality["citationCoverage"], {
+            "citedItems": 0,
+            "totalItems": 2,
+            "percent": 0,
+        })
+        self.assertEqual(quality["invalidCitationsRemoved"], 1)
+        self.assertEqual(len(quality["uncitedItems"]), 2)
+
     @patch("kivo_ai.generation._call_ollama")
     def test_generated_guide_keeps_real_material_pages(self, call_model):
         call_model.return_value = {
             "overview": "Mitochondria produce ATP.",
+            "sourceRefs": [{
+                "sourceId": "lecture-file-page-4",
+                "location": "Page 4",
+            }],
             "sections": [{
                 "heading": "Mitochondria",
                 "content": "Mitochondria produce ATP through cellular respiration.",
@@ -121,6 +158,7 @@ class LocalGenerationTests(unittest.TestCase):
         self.assertEqual(guide["references"][0]["locations"], ["Page 4"])
         self.assertEqual(guide["terms"][0]["term"], "ATP")
         self.assertEqual(guide["noteMode"], "understanding")
+        self.assertEqual(guide["qualityReport"]["citationCoverage"]["percent"], 100)
 
     @patch("kivo_ai.generation._call_ollama")
     def test_questions_keep_source_citations(self, call_model):
@@ -158,6 +196,149 @@ class LocalGenerationTests(unittest.TestCase):
             result["questions"][0]["sourceRefs"],
             [{"sourceId": "lecture-file-page-4", "location": "Page 4"}],
         )
+        self.assertEqual(
+            result["qualityReport"]["citationCoverage"]["percent"],
+            100,
+        )
+
+    @patch("kivo_ai.generation._call_ollama")
+    def test_rejects_question_count_mismatch(self, call_model):
+        call_model.return_value = {
+            "questions": [{
+                "prompt": "What does this process produce?",
+                "options": ["ATP", "DNA", "RNA", "Water"],
+                "answer": 0,
+                "explanation": "The source states this.",
+            }],
+        }
+
+        with self.assertRaisesRegex(OllamaResponseError, "returned 1 questions; 2 were requested"):
+            generate_questions(
+                title="Cell biology",
+                difficulty="Beginner",
+                question_type="MCQ",
+                count=2,
+                source="Cellular respiration produces ATP.",
+                source_sections=[],
+                source_documents=[],
+            )
+
+    @patch("kivo_ai.generation._call_ollama")
+    def test_rejects_duplicate_mcq_options(self, call_model):
+        call_model.return_value = {
+            "questions": [{
+                "prompt": "What does this process produce?",
+                "options": ["ATP", "ATP", "RNA", "Water"],
+                "answer": 0,
+                "explanation": "The source states this.",
+            }],
+        }
+
+        with self.assertRaisesRegex(OllamaResponseError, "malformed MCQ"):
+            generate_questions(
+                title="Cell biology",
+                difficulty="Beginner",
+                question_type="MCQ",
+                count=1,
+                source="Cellular respiration produces ATP.",
+                source_sections=[],
+                source_documents=[],
+            )
+
+    @patch("kivo_ai.generation._call_ollama")
+    def test_batches_large_question_requests_and_deduplicates(self, call_model):
+        call_model.side_effect = [
+            {
+                "questions": [
+                    {
+                        "prompt": f"Batch 1 Question {index}?",
+                        "options": ["A) One", "B) Two", "C) Three", "D) Four"],
+                        "answer": "B",
+                        "explanation": "Grounded explanation.",
+                    }
+                    for index in range(5)
+                ],
+            },
+            {
+                "questions": [
+                    {
+                        "prompt": "Batch 1 Question 0?",
+                        "options": ["One", "Two", "Three", "Four"],
+                        "answer": 1,
+                        "explanation": "Duplicate prompt should be skipped.",
+                    },
+                    {
+                        "prompt": "Batch 2 Question A?",
+                        "options": ["Alpha", "Beta", "Gamma", "Delta"],
+                        "answer": "0",
+                        "explanation": "Grounded explanation.",
+                    },
+                    {
+                        "prompt": "Batch 2 Question B?",
+                        "options": ["North", "South", "East", "West"],
+                        "answer": 2,
+                        "explanation": "Grounded explanation.",
+                    },
+                ],
+            },
+        ]
+
+        result = generate_questions(
+            title="Cell biology",
+            difficulty="Beginner",
+            question_type="MCQ",
+            count=7,
+            source="Cellular respiration produces ATP.",
+            source_sections=[],
+            source_documents=[],
+        )
+
+        self.assertEqual(len(result["questions"]), 7)
+        self.assertEqual(result["questions"][0]["answer"], 1)
+        self.assertEqual(result["questions"][0]["options"], ["One", "Two", "Three", "Four"])
+        self.assertEqual(result["questions"][5]["answer"], 0)
+        self.assertEqual(call_model.call_count, 2)
+
+    @patch("kivo_ai.generation.urlopen")
+    def test_ollama_call_strips_markdown_code_fences(self, urlopen_mock):
+        urlopen_mock.return_value = BytesIO(
+            b'{"message":{"content":"```json\\n{\\"ok\\":true}\\n```"}}'
+        )
+
+        result = _call_ollama("Return JSON.")
+
+        self.assertTrue(result["ok"])
+
+    @patch("kivo_ai.generation.urlopen")
+    def test_ollama_oom_returns_actionable_error(self, urlopen_mock):
+        from urllib.error import HTTPError
+
+        urlopen_mock.side_effect = HTTPError(
+            "http://127.0.0.1:11434/api/chat",
+            500,
+            "Internal Server Error",
+            hdrs=None,
+            fp=BytesIO(b'{"error":"unable to allocate CPU_REPACK buffer"}'),
+        )
+        with self.assertRaises(OllamaError) as raised:
+            _call_ollama("Generate a study guide.")
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("ran out of available memory", str(raised.exception))
+
+    @patch("kivo_ai.generation.urlopen")
+    def test_ollama_status_normalizes_latest_tag(self, urlopen_mock):
+        from kivo_ai.generation import ollama_status
+
+        urlopen_mock.return_value = BytesIO(
+            b'{"models":[{"name":"qwen2.5:3b-instruct:latest"}]}'
+        )
+        with patch.dict("os.environ", {"OLLAMA_MODEL": "qwen2.5:3b-instruct"}):
+            status = ollama_status()
+
+        self.assertTrue(status["available"])
+        self.assertTrue(status["modelAvailable"])
+        self.assertIn("qwen2.5:3b-instruct:latest", status["installedModels"])
 
 
 if __name__ == "__main__":

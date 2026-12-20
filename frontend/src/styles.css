@@ -45,7 +45,7 @@ button { cursor: pointer; }
 .shape-one { animation: flyOne 1.5s ease-in-out forwards; }.shape-two { border-radius: 50%; animation: flyTwo 1.5s .08s ease-in-out forwards; }.shape-three { background: #7c3aed; animation: flyThree 1.5s .16s ease-in-out forwards; }.shape-four { width: 16px; height: 16px; border-color: #a78bfa; animation: flyFour 1.5s .24s ease-in-out forwards; }
 .burst-ring { position: absolute; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #00d4ff; opacity: 0; }
 .splash-burst .burst-ring { animation: burst 700ms ease-out forwards; }
-.splash-brand { display: flex; flex-direction: column; align-items: center; opacity: 0; transform: scale(.78); transition: .65s cubic-bezier(.2,.8,.2,1); }
+.splash-brand { position: relative; z-index: 2; padding: 0 24px; display: flex; flex-direction: column; align-items: center; opacity: 0; transform: scale(.78); transition: .65s cubic-bezier(.2,.8,.2,1); }
 .splash-reveal .splash-brand { opacity: 1; transform: scale(1); }
 .splash-brand img { width: clamp(86px,14vw,130px); filter: drop-shadow(0 20px 35px rgba(124,58,237,.45)); }
 .splash-brand h1 { color: white; font-size: clamp(48px,8vw,72px); line-height: 1; margin: 12px 0 8px; letter-spacing: -.04em; }
@@ -54,10 +54,18 @@ button { cursor: pointer; }
 .splash-loading span { width: 8px; height: 8px; border-radius: 50%; background: #00d4ff; box-shadow: 0 0 16px rgba(0,212,255,.75); animation: splashLoading 1s ease-in-out infinite; }
 .splash-loading span:nth-child(2) { background: #7c3aed; animation-delay: .12s; }
 .splash-loading span:nth-child(3) { background: #a78bfa; animation-delay: .24s; }
+.splash-burst .shape-one, .splash-reveal .shape-one { opacity: 1; animation: spreadOne 650ms cubic-bezier(.22,1,.36,1) forwards; }
+.splash-burst .shape-two, .splash-reveal .shape-two { opacity: 1; animation: spreadTwo 650ms cubic-bezier(.22,1,.36,1) forwards; }
+.splash-burst .shape-three, .splash-reveal .shape-three { opacity: 1; animation: spreadThree 650ms cubic-bezier(.22,1,.36,1) forwards; }
+.splash-burst .shape-four, .splash-reveal .shape-four { opacity: 1; animation: spreadFour 650ms cubic-bezier(.22,1,.36,1) forwards; }
 @keyframes flyOne { 0%{opacity:0;transform:translate(-70vw,-35vh) rotate(0)} 65%{opacity:1} 100%{opacity:1;transform:translate(0,0) rotate(360deg)} }
 @keyframes flyTwo { 0%{opacity:0;transform:translate(70vw,-45vh)} 100%{opacity:1;transform:translate(0,0)} }
 @keyframes flyThree { 0%{opacity:0;transform:translate(60vw,50vh) rotate(0)} 100%{opacity:1;transform:translate(0,0) rotate(270deg)} }
 @keyframes flyFour { 0%{opacity:0;transform:translate(-55vw,45vh)} 100%{opacity:1;transform:translate(0,0)} }
+@keyframes spreadOne { from{transform:translate(0,0) rotate(360deg)} to{transform:translate(clamp(-220px,-36vw,-128px),clamp(-230px,-24vh,-155px)) rotate(360deg)} }
+@keyframes spreadTwo { from{transform:translate(0,0)} to{transform:translate(clamp(128px,36vw,220px),clamp(-220px,-23vh,-145px))} }
+@keyframes spreadThree { from{transform:translate(0,0) rotate(270deg)} to{transform:translate(clamp(128px,36vw,220px),clamp(165px,24vh,230px)) rotate(270deg)} }
+@keyframes spreadFour { from{transform:translate(0,0)} to{transform:translate(clamp(-220px,-36vw,-128px),clamp(157px,23vh,222px))} }
 @keyframes burst { 0%{opacity:1;transform:scale(1)} 100%{opacity:0;transform:scale(18)} }
 @keyframes splashLoading { 0%,100% { transform: translateY(0) scale(.72); opacity:.45; } 50% { transform: translateY(-7px) scale(1); opacity:1; } }
 

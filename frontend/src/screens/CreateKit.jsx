@@ -30,10 +30,6 @@ export default function CreateKit({ onNavigate, onCreated }) {
   const [difficulty, setDifficulty] = useState("Intermediate");
   const [noteMode, setNoteMode] = useState("comprehensive");
   const [academic, setAcademic] = useState({
-    institution: "",
-    academicSession: "",
-    level: "",
-    semester: "",
     courseCode: "",
     course: "",
   });
@@ -78,23 +74,7 @@ export default function CreateKit({ onNavigate, onCreated }) {
 
           <fieldset className="academic-fields">
             <legend>Academic organization <span>Optional</span></legend>
-            <label>
-              University / institution
-              <input value={academic.institution} onChange={updateAcademic("institution")} placeholder="e.g. University of Lagos" />
-            </label>
             <div className="academic-field-grid">
-              <label>
-                Academic session
-                <input value={academic.academicSession} onChange={updateAcademic("academicSession")} placeholder="e.g. 2025/2026" />
-              </label>
-              <label>
-                Level
-                <input value={academic.level} onChange={updateAcademic("level")} placeholder="e.g. 200 Level" />
-              </label>
-              <label>
-                Semester
-                <input value={academic.semester} onChange={updateAcademic("semester")} placeholder="e.g. First semester" />
-              </label>
               <label>
                 Course code
                 <input value={academic.courseCode} onChange={updateAcademic("courseCode")} placeholder="e.g. ANA 231" />

@@ -37,7 +37,10 @@ router.post("/questions", async (req, res) => {
       ...question,
       topic: typeof question.topic === "string" && question.topic.trim() ? question.topic.trim() : "General review",
     }));
-    res.json({ questions: generated.questions });
+    res.json({
+      questions: generated.questions,
+      ...(generated.qualityReport ? { qualityReport: generated.qualityReport } : {}),
+    });
   } catch (error) {
     console.error("AI question generation failed:", error.message);
     res.status(error.statusCode || 502).json({ error: error.message });

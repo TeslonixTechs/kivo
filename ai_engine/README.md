@@ -113,6 +113,11 @@ independently fact-checked; automatic contradiction detection, OCR, and diagram
 understanding are not implemented. The experimental GPT checkpoint is not
 used for study content; it is not yet a capable or evaluated instruction model.
 
+Generated guides and questions include a `qualityReport` with citation
+coverage, uncited items, and citations removed because they did not match
+uploaded source locations. Citation coverage measures whether references are
+present and valid; it is not a measure of factual accuracy.
+
 The API health check reports the Ollama model state. Generation returns an
 explicit service error when Ollama or the configured model is unavailable; it
 does not silently fall back to extractive output or Gemini.

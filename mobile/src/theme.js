@@ -1,0 +1,126 @@
+import { Platform } from "react-native";
+
+export const colors = {
+  violet: "#7C3AED",
+  violetDark: "#6D28D9",
+  violetDeep: "#3B0764",
+  violetSoft: "#A78BFA",
+  violetLight: "#C4B5FD",
+  violetTint: "#F4F1FF",
+  violetGlow: "#D1C0FF",
+  cyan: "#00D4FF",
+  cyanDark: "#008DA9",
+  navy: "#0B0F24",
+  navy2: "#171D38",
+  navy3: "#20294B",
+  navyBorder: "#343B63",
+  cloud: "#F5F7FF",
+  slate: "#929BB5",
+  bodyLight: "#505B73",
+  bodyDark: "#C5CAE0",
+  text: "#0B0F24",
+  headingLight: "#171D38",
+  white: "#FFFFFF",
+  success: "#00A884",
+  successBgLight: "#EFFBF8",
+  successTextLight: "#126B58",
+  successTextDark: "#89E1CE",
+  error: "#D95B72",
+  errorBgLight: "#FFF3F5",
+  errorSoftLight: "#FFF1F3",
+  errorBorderLight: "#F1B7C2",
+  errorTextLight: "#9E3449",
+  errorTextDark: "#FFABB9",
+  errorBorderDark: "#713B50",
+  amber: "#D97706",
+  amberText: "#B45309",
+  amberBgLight: "#FFFBF3",
+  amberBorderLight: "#F0C98B",
+  amberBgDark: "#30291D",
+  amberBorderDark: "#78613C",
+  clinical: "#0891B2",
+  clinicalText: "#0E7490",
+  extra: "#64748B",
+  extraText: "#475569",
+  lightViolet: "#EEE8FF",
+  lightCyan: "#DFF8FF",
+  warm: "#FFF0DE",
+  warmText: "#B56A1D",
+};
+
+export const spacing = {
+  xs: 6,
+  sm: 10,
+  md: 16,
+  lg: 24,
+  xl: 32,
+};
+
+export const radius = {
+  sm: 10,
+  md: 12,
+  lg: 18,
+  xl: 24,
+  xxl: 28,
+};
+
+export const font = {
+  regular: "Inter_400Regular",
+  medium: "Inter_500Medium",
+  semibold: "Inter_600SemiBold",
+  bold: "Inter_700Bold",
+  extrabold: "Inter_800ExtraBold",
+  black: "Inter_900Black",
+  interface: "Inter_400Regular",
+  editorial: Platform.select({ ios: "Georgia", android: "serif", default: "Georgia" }),
+};
+
+export const scaled = (theme, size) => size * (theme.scale || 1);
+
+export const themeFor = (theme, highContrast = false, textScale = "normal") => {
+  const dark = theme === "dark";
+  const scale = textScale === "larger" ? 1.25 : textScale === "large" ? 1.125 : 1;
+  return {
+    dark,
+    background: dark ? colors.navy : colors.cloud,
+    backgroundEnd: dark ? colors.navy2 : colors.cloud,
+    surface: dark ? colors.navy2 : colors.white,
+    surfaceAlt: dark ? colors.navy3 : "#F6F7FF",
+    surfaceMuted: dark ? colors.navyBorder : "#F2F3F8",
+    surfaceSoft: dark ? "#262050" : colors.violetTint,
+    surfaceRevealed: dark ? "#202047" : "#F6F3FF",
+    surfaceSummary: dark ? colors.navy2 : "#F8F7FF",
+    inputBg: dark ? colors.navy : colors.white,
+    text: highContrast ? (dark ? "#FFFFFF" : "#000000") : (dark ? "#FFFFFF" : colors.text),
+    heading: highContrast ? (dark ? "#FFFFFF" : "#000000") : (dark ? "#FFFFFF" : colors.headingLight),
+    body: highContrast ? (dark ? "#FFFFFF" : "#29304A") : (dark ? colors.bodyDark : colors.bodyLight),
+    muted: highContrast ? (dark ? "#E3E7F7" : "#505B73") : (dark ? colors.bodyDark : colors.slate),
+    eyebrow: highContrast ? (dark ? "#E3E7F7" : "#505B73") : colors.slate,
+    placeholder: dark ? "#AAB1CC" : colors.slate,
+    border: highContrast ? (dark ? "#8B5CF6" : "#6B7280") : (dark ? colors.navyBorder : "#E2E5EF"),
+    cardBorder: highContrast ? (dark ? "#8B5CF6" : "#6B7280") : (dark ? "rgba(167,139,250,0.14)" : "#E2E5EF"),
+    divider: dark ? colors.navyBorder : "#E8EAF1",
+    inputBorder: dark ? colors.navyBorder : "#DFE3EF",
+    progressTrack: dark ? colors.navyBorder : "#E4E7F1",
+    primary: colors.violet,
+    primaryBorder: dark ? "#8B5CF6" : colors.violet,
+    primaryText: dark ? colors.violetLight : colors.violet,
+    accent: colors.cyan,
+    success: colors.success,
+    successBg: dark ? "rgba(0,168,132,0.12)" : colors.successBgLight,
+    successText: dark ? colors.successTextDark : colors.successTextLight,
+    error: colors.error,
+    errorBg: dark ? "rgba(217,91,114,0.12)" : colors.errorBgLight,
+    errorSoftBg: dark ? "rgba(217,91,114,0.16)" : colors.errorSoftLight,
+    errorBorder: dark ? colors.errorBorderDark : colors.errorBorderLight,
+    errorText: dark ? colors.errorTextDark : colors.errorTextLight,
+    amberBg: dark ? colors.amberBgDark : colors.amberBgLight,
+    amberBorder: dark ? colors.amberBorderDark : colors.amberBorderLight,
+    navBg: colors.navy,
+    shadow: dark
+      ? { shadowColor: "#000000", shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.24, shadowRadius: 24, elevation: 4 }
+      : { shadowColor: colors.navy, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.06, shadowRadius: 24, elevation: 3 },
+    highContrast,
+    scale,
+  };
+};
