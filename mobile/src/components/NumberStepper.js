@@ -148,10 +148,11 @@ const styles = StyleSheet.create({
   valueWrap: {
     alignItems: "center",
     justifyContent: "center",
+    paddingTop: 5,
   },
   smallInput: {
     minWidth: 58,
-    height: 42,
+    height: 48,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 6,
